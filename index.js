@@ -139,6 +139,14 @@ db.serialize(() => {
   // hoja de Excel (Google Sheets) del corte por numero/sucursal: la app escribe ahi servicios, egresos y pagos.
   db.run(`CREATE TABLE IF NOT EXISTS corte_sheet_config (
     numero_id TEXT PRIMARY KEY, sucursal TEXT, sheet_id TEXT, activo INTEGER DEFAULT 1, ultima_sync DATETIME, ultimo_error TEXT)`);
+  // Bitacora de cambios del sistema de cortes (para el gerente). Solo se inserta: no hay endpoint
+  // para editar ni borrar. Cada fila guarda el hash de la anterior (cadena): si alguien altera o
+  // borra una fila directo en la base, la verificacion lo detecta.
+  db.run(`CREATE TABLE IF NOT EXISTS corte_auditoria (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, fecha TEXT, usuario_id INTEGER, usuario_nombre TEXT, rol TEXT,
+    sucursal TEXT, numero_id TEXT, accion TEXT, entidad TEXT, entidad_id INTEGER, resumen TEXT,
+    antes TEXT, despues TEXT, riesgo INTEGER DEFAULT 0, ip TEXT, hash_prev TEXT, hash TEXT)`);
+  db.run('CREATE INDEX IF NOT EXISTS idx_corte_aud_suc ON corte_auditoria(sucursal, fecha)');
   setTimeout(seedCorteDefaults, 1500);
 
   // Tarifas de Meta por pais y categoria (USD por mensaje entregado).
@@ -266,6 +274,11 @@ db.serialize(() => {
   ensureColumns('corte_egresos', [['anulado', 'INTEGER DEFAULT 0'], ...colsSync]);
   ensureColumns('corte_pagos', [['anulado', 'INTEGER DEFAULT 0'], ...colsSync]);
   ensureColumns('usuarios', [['nombre_corte', 'TEXT']]);   // nombre del colaborador tal como aparece en el Excel del corte
+  // Que pestañas del Excel escribe la app. Servicios apagado: las citas se quedan solo en BunnyRabbit
+  // y se comparan contra el Google Form al final de la semana. sheet_lectura_id = hoja para comparar
+  // (si es NULL se usa sheet_id).
+  ensureColumns('corte_sheet_config', [['escribir_servicios', 'INTEGER DEFAULT 0'], ['escribir_egresos', 'INTEGER DEFAULT 1'],
+    ['escribir_pagos', 'INTEGER DEFAULT 1'], ['sheet_lectura_id', 'TEXT']]);
   ensureColumns('numeros', [
     ['waba_id', 'TEXT'],
     ['pixel_id', 'TEXT'], ['capi_token', 'TEXT'], ['capi_version', "TEXT DEFAULT 'v21.0'"],
@@ -2136,6 +2149,52 @@ app.get('/api/reportes/gasto', auth, requireRole('admin', 'supervisor'), async (
 // ==================== SISTEMA DE CORTES (endpoints) ====================
 function nz(v) { const n = Number(v); return isNaN(n) ? 0 : n; }
 
+// ----- Bitacora del corte (auditoria para el gerente) -----
+// riesgo: 0 = normal, 1 = revisar, 2 = alto (anulaciones, borrados, faltantes de caja, bajas de precio).
+// Las escrituras van en fila (una tras otra) para que cada hash encadene con el anterior.
+const _AUD_CAMPOS = ['fecha', 'usuario_id', 'usuario_nombre', 'rol', 'sucursal', 'numero_id', 'accion', 'entidad', 'entidad_id', 'resumen', 'antes', 'despues', 'riesgo', 'ip', 'hash_prev'];
+function _audHash(f) { return require('crypto').createHash('sha256').update(_AUD_CAMPOS.map(k => f[k] == null ? '' : String(f[k])).join('|')).digest('hex'); }
+let _audCola = Promise.resolve();
+function auditarCorte(req, d) {
+  _audCola = _audCola.then(async () => {
+    try {
+      const prev = await new Promise(r => db.get('SELECT hash FROM corte_auditoria ORDER BY id DESC LIMIT 1', [], (e, x) => r(x)));
+      const f = {
+        fecha: ahoraMX(), usuario_id: req.user.id || null, usuario_nombre: req.user.nombre || null, rol: req.user.rol || null,
+        sucursal: d.sucursal || req.user.sucursal || null, numero_id: d.numero_id || req.user.numero_id || null,
+        accion: d.accion, entidad: d.entidad, entidad_id: d.entidad_id || null, resumen: d.resumen || null,
+        antes: d.antes ? JSON.stringify(d.antes) : null, despues: d.despues ? JSON.stringify(d.despues) : null,
+        riesgo: d.riesgo || 0, ip: String(req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim() || null,
+        hash_prev: (prev && prev.hash) || ''
+      };
+      f.hash = _audHash(f);
+      const cols = Object.keys(f);
+      await new Promise(r => db.run(`INSERT INTO corte_auditoria (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`, cols.map(c => f[c]), e => { if (e) console.error('[AUDITORIA]', e.message); r(); }));
+    } catch (e) { console.error('[AUDITORIA]', e.message); }
+  });
+  return _audCola;
+}
+const _audM = v => '$' + nz(v).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const _audPrim = n => String(n || '—').split(/\s+/).slice(0, 2).join(' ');
+// Foto de un servicio con lo que importa para detectar cambios
+function _svFoto(s) {
+  if (!s) return null;
+  return { fecha: s.fecha, tecnica: s.tecnica_nombre, cliente: s.cliente, tipo: s.tipo_servicio, servicio: s.servicio, precio: nz(s.precio),
+    efectivo: nz(s.pago_efectivo), tarjeta: nz(s.pago_tarjeta), transferencia: nz(s.pago_transfer), anticipo: nz(s.pago_anticipo),
+    propina_tarjeta: nz(s.propina_tarjeta), propina_transfer: nz(s.propina_transfer), pigmento: s.pigmento || null, cartuchos: s.cartuchos || null,
+    anulado: !!s.anulado };
+}
+function _svPagoTxt(s) {
+  const p = [['Efectivo', s.pago_efectivo], ['Tarjeta', s.pago_tarjeta], ['Transferencia', s.pago_transfer], ['Anticipo', s.pago_anticipo]].filter(x => nz(x[1]) > 0);
+  return p.length ? p.map(x => x[0] + ' ' + _audM(x[1])).join(' + ') : 'sin pago';
+}
+// Cambio de un servicio ya registrado: riesgo alto si baja el precio o se mueve dinero de efectivo a otro metodo
+function _svRiesgoEdicion(a, b) {
+  if (nz(b.precio) < nz(a.precio) - 0.009) return 2;
+  if (nz(b.pago_efectivo) < nz(a.pago_efectivo) - 0.009) return 2;
+  return 1;
+}
+
 // Registrar un servicio realizado (fuente del corte). La comision se calcula sola.
 app.post('/api/servicios', auth, requireRole('tecnica', 'recepcionista', 'admin', 'supervisor'), async (req, res) => {
   try {
@@ -2147,9 +2206,18 @@ app.post('/api/servicios', auth, requireRole('tecnica', 'recepcionista', 'admin'
       if (tecnica_id && !tecnica_nombre) { const u = await new Promise(r => db.get('SELECT nombre FROM usuarios WHERE id=?', [tecnica_id], (e, x) => r(x))); tecnica_nombre = u && u.nombre; }
     }
     const numero_id = (req.user.rol === 'tecnica' || req.user.rol === 'recepcionista') ? req.user.numero_id : (b.numero_id || req.user.numero_id || null);
-    let sucursal = b.sucursal || req.user.sucursal || null;
+    let sucursal = (req.user.rol === 'tecnica' || req.user.rol === 'recepcionista') ? (req.user.sucursal || null) : (b.sucursal || req.user.sucursal || null);
     if (!sucursal && numero_id) { const n = await new Promise(r => db.get('SELECT sucursal FROM numeros WHERE phone_number_id=?', [numero_id], (e, x) => r(x))); sucursal = n && n.sucursal; }
     if (!b.servicio && !b.tipo_servicio) return res.status(400).json({ error: 'Falta el servicio' });
+    if (req.user.rol === 'recepcionista') {
+      // La recepcionista captura a nombre de una colaboradora de SU sucursal y no a futuro
+      if (!tecnica_id) return res.status(400).json({ error: 'Elige la técnica que hizo el servicio' });
+      const u = await colaboradorDelNumero(tecnica_id, numero_id, sucursal);
+      if (!u) return res.status(403).json({ error: 'Esa técnica no es de tu sucursal' });
+      tecnica_nombre = u.nombre;
+      if (b.fecha && String(b.fecha).slice(0, 10) > hoyMX()) return res.status(400).json({ error: 'No se pueden registrar servicios con fecha futura' });
+    }
+    if (nz(b.precio) <= 0) return res.status(400).json({ error: 'Pon el precio cobrado' });
     const precio = nz(b.precio);
     const tasa = await tasaComision(b.tipo_servicio, sucursal, b.servicio);
     const comision = Math.round(precio * tasa * 10000) / 10000;   // sin redondear a centavos por fila: los totales se redondean al sumar (como el Excel)
@@ -2163,12 +2231,16 @@ app.post('/api/servicios', auth, requireRole('tecnica', 'recepcionista', 'admin'
       pigmento: b.pigmento || null, cartuchos: b.cartuchos || null, observaciones: b.observaciones || null,
       comision, comision_tasa: tasa, creado_por: req.user.id
     };
-    campos.fecha = b.fecha || ahoraMX();
+    campos.fecha = b.fecha ? (String(b.fecha).length === 10 ? b.fecha + ' ' + ahoraMX().slice(11) : b.fecha) : ahoraMX();
     const cols = Object.keys(campos);
     const sql = `INSERT INTO servicios (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`;
     const vals = cols.map(c => campos[c]);
     const id = await new Promise((resolve, reject) => db.run(sql, vals, function (e) { e ? reject(e) : resolve(this.lastID); }));
     res.json({ ok: true, id, comision, tasa });
+    const pasado = campos.fecha.slice(0, 10) < hoyMX();
+    auditarCorte(req, { sucursal, numero_id, accion: 'crear', entidad: 'servicio', entidad_id: id, riesgo: pasado ? 1 : 0, despues: _svFoto(campos),
+      resumen: `Registró servicio de ${_audPrim(tecnica_nombre)}: ${campos.servicio || campos.tipo_servicio} ${_audM(precio)} (${_svPagoTxt(campos)})` +
+        (campos.cliente ? ` · clienta ${campos.cliente}` : '') + (pasado ? ` · con fecha pasada ${campos.fecha.slice(0, 10)}` : '') });
     programarSyncCorte();
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
@@ -2187,10 +2259,19 @@ app.get('/api/servicios', auth, (req, res) => {
 });
 
 // Anular un servicio (la tecnica solo puede anular los suyos)
-app.post('/api/servicios/:id/anular', auth, requireRole('tecnica', 'recepcionista', 'admin', 'supervisor'), (req, res) => {
-  const extra = req.user.rol === 'tecnica' ? ' AND tecnica_id=' + Number(req.user.id) : '';
-  db.run("UPDATE servicios SET anulado=1, sheet_estado='pendiente', updated_at=CURRENT_TIMESTAMP WHERE id=?" + extra, [req.params.id],
-    function (e) { e ? res.status(500).json({ error: e.message }) : (res.json({ ok: true, anulados: this.changes }), programarSyncCorte()); });
+app.post('/api/servicios/:id/anular', auth, requireRole('tecnica', 'recepcionista', 'admin', 'supervisor'), async (req, res) => {
+  try {
+    const s = await new Promise(r => db.get('SELECT * FROM servicios WHERE id=?', [req.params.id], (e, x) => r(x)));
+    if (!s || s.anulado) return res.json({ ok: true, anulados: 0 });
+    if (req.user.rol === 'tecnica' && s.tecnica_id !== req.user.id) return res.status(403).json({ error: 'Ese servicio no es tuyo' });
+    if (req.user.rol === 'recepcionista' && s.numero_id !== req.user.numero_id) return res.status(403).json({ error: 'Ese servicio no es de tu sucursal' });
+    const motivo = String((req.body && req.body.motivo) || '').trim().slice(0, 200);
+    await new Promise((resolve, reject) => db.run("UPDATE servicios SET anulado=1, sheet_estado='pendiente', updated_at=CURRENT_TIMESTAMP WHERE id=?", [s.id], e => e ? reject(e) : resolve()));
+    res.json({ ok: true, anulados: 1 });
+    auditarCorte(req, { sucursal: s.sucursal, numero_id: s.numero_id, accion: 'anular', entidad: 'servicio', entidad_id: s.id, riesgo: 2, antes: _svFoto(s),
+      resumen: `Anuló servicio de ${_audPrim(s.tecnica_nombre)}: ${s.servicio || s.tipo_servicio || ''} ${_audM(s.precio)} del ${String(s.fecha).slice(0, 10)}` + (motivo ? ` · motivo: ${motivo}` : ' · sin motivo') });
+    programarSyncCorte();
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 
 // Mi corte (tecnica): sus servicios del periodo + comisiones, propinas, sueldo, bonos y subtotal a cobrar.
@@ -2221,9 +2302,17 @@ app.post('/api/corte/egresos', auth, requireRole('recepcionista', 'admin', 'supe
   const b = req.body || {};
   const numero_id = (req.user.rol === 'recepcionista') ? req.user.numero_id : (b.numero_id || req.user.numero_id || null);
   const fechaEg = b.fecha ? (String(b.fecha).length === 10 ? b.fecha + ' ' + ahoraMX().slice(11) : b.fecha) : ahoraMX();
+  const sucEg = b.sucursal || req.user.sucursal || null;
   db.run('INSERT INTO corte_egresos (sucursal,numero_id,concepto,cantidad,tipo,creado_por,fecha) VALUES (?,?,?,?,?,?,?)',
-    [b.sucursal || req.user.sucursal || null, numero_id, b.concepto || null, nz(b.cantidad), b.tipo || 'Efectivo', req.user.id, fechaEg],
-    function (e) { e ? res.status(500).json({ error: e.message }) : (res.json({ ok: true, id: this.lastID }), programarSyncCorte()); });
+    [sucEg, numero_id, b.concepto || null, nz(b.cantidad), b.tipo || 'Efectivo', req.user.id, fechaEg],
+    function (e) {
+      if (e) return res.status(500).json({ error: e.message });
+      res.json({ ok: true, id: this.lastID });
+      auditarCorte(req, { sucursal: sucEg, numero_id, accion: 'crear', entidad: 'egreso', entidad_id: this.lastID, riesgo: fechaEg.slice(0, 10) < hoyMX() ? 1 : 0,
+        despues: { fecha: fechaEg, concepto: b.concepto || null, cantidad: nz(b.cantidad), tipo: b.tipo || 'Efectivo' },
+        resumen: `Registró gasto: ${b.concepto || '—'} ${_audM(b.cantidad)} (${b.tipo || 'Efectivo'})` + (fechaEg.slice(0, 10) < hoyMX() ? ` · con fecha pasada ${fechaEg.slice(0, 10)}` : '') });
+      programarSyncCorte();
+    });
 });
 app.get('/api/corte/egresos', auth, requireRole('recepcionista', 'admin', 'supervisor'), (req, res) => {
   const w = ['COALESCE(anulado,0)=0']; const p = [];
@@ -2234,10 +2323,19 @@ app.get('/api/corte/egresos', auth, requireRole('recepcionista', 'admin', 'super
   db.all('SELECT * FROM corte_egresos' + (w.length ? ' WHERE ' + w.join(' AND ') : '') + ' ORDER BY fecha DESC LIMIT 500', p,
     (e, rows) => e ? res.status(500).json({ error: e.message }) : res.json({ ok: true, egresos: rows || [] }));
 });
-app.post('/api/corte/egresos/:id/borrar', auth, requireRole('recepcionista', 'admin', 'supervisor'), (req, res) => {
+app.post('/api/corte/egresos/:id/borrar', auth, requireRole('recepcionista', 'admin', 'supervisor'), async (req, res) => {
   const soloSuyo = req.user.rol === 'recepcionista';
-  db.run("UPDATE corte_egresos SET anulado=1, sheet_estado='pendiente' WHERE id=?" + (soloSuyo ? ' AND numero_id=?' : ''), soloSuyo ? [req.params.id, req.user.numero_id] : [req.params.id],
-    function (e) { e ? res.status(500).json({ error: e.message }) : (res.json({ ok: true, borrados: this.changes }), programarSyncCorte()); });
+  const ant = await new Promise(r => db.get('SELECT * FROM corte_egresos WHERE id=? AND COALESCE(anulado,0)=0' + (soloSuyo ? ' AND numero_id=?' : ''), soloSuyo ? [req.params.id, req.user.numero_id] : [req.params.id], (e, x) => r(x)));
+  if (!ant) return res.json({ ok: true, borrados: 0 });
+  db.run("UPDATE corte_egresos SET anulado=1, sheet_estado='pendiente' WHERE id=?", [ant.id],
+    function (e) {
+      if (e) return res.status(500).json({ error: e.message });
+      res.json({ ok: true, borrados: this.changes });
+      auditarCorte(req, { sucursal: ant.sucursal, numero_id: ant.numero_id, accion: 'borrar', entidad: 'egreso', entidad_id: ant.id, riesgo: 2,
+        antes: { fecha: ant.fecha, concepto: ant.concepto, cantidad: nz(ant.cantidad), tipo: ant.tipo },
+        resumen: `Borró gasto: ${ant.concepto || '—'} ${_audM(ant.cantidad)} del ${String(ant.fecha).slice(0, 10)}` });
+      programarSyncCorte();
+    });
 });
 
 // Fecha/hora local de Mexico (UTC-6, sin horario de verano desde 2022) 'YYYY-MM-DD HH:MM:SS'.
@@ -2307,6 +2405,14 @@ app.post('/api/corte/cerrar', auth, requireRole('recepcionista', 'admin', 'super
     const { totales: t } = await calcularCorteDia(numero_id, fecha);
     const contado = nz(req.body.efectivo_contado);
     const diferencia = Math.round((contado - t.efectivo_neto) * 100) / 100;
+    const previo = await new Promise(r => db.get('SELECT * FROM corte_cierres WHERE numero_id=? AND fecha=?', [numero_id, fecha], (e, x) => r(x || null)));
+    const fotoCierre = x => x && { efectivo_esperado: nz(x.efectivo_esperado), efectivo_contado: nz(x.efectivo_contado), diferencia: nz(x.diferencia), total_vendido: nz(x.total_vendido), notas: x.notas || null };
+    auditarCorte(req, { sucursal, numero_id, accion: previo ? 'recerrar' : 'cerrar', entidad: 'cierre', entidad_id: previo ? previo.id : null,
+      riesgo: diferencia < -0.009 ? 2 : (previo ? 1 : 0), antes: fotoCierre(previo),
+      despues: { efectivo_esperado: t.efectivo_neto, efectivo_contado: contado, diferencia, total_vendido: t.total_vendido, notas: req.body.notas || null },
+      resumen: `${previo ? 'Volvió a cerrar' : 'Cerró'} la caja del ${fecha}: esperado ${_audM(t.efectivo_neto)}, contó ${_audM(contado)}` +
+        (Math.abs(diferencia) >= 0.01 ? ` · ${diferencia < 0 ? 'FALTANTE' : 'sobrante'} ${_audM(Math.abs(diferencia))}` : ' · cuadra') +
+        (previo ? ` (antes había contado ${_audM(previo.efectivo_contado)})` : '') });
     db.run(`INSERT INTO corte_cierres (sucursal, numero_id, fecha, total_vendido, efectivo_esperado, efectivo_contado, diferencia, tarjeta, transferencias, egresos, notas, cerrado_por, cerrado_por_nombre)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(numero_id, fecha) DO UPDATE SET total_vendido=excluded.total_vendido, efectivo_esperado=excluded.efectivo_esperado,
@@ -2415,9 +2521,40 @@ app.get('/api/corte/semana', auth, requireRole('recepcionista', 'admin', 'superv
       const sd = servicios.filter(s => String(s.fecha).slice(0, 10) === f);
       por_dia.push({ fecha: f, dia: DIAS_ES[d.getUTCDay()], efectivo: sum(sd, s => s.pago_efectivo), tarjeta: sum(sd, s => s.pago_tarjeta), transferencias: sum(sd, s => s.pago_transfer), vendido: sum(sd, s => s.precio) });
     }
-    res.json({ ok: true, desde, hasta, numero_id, sucursal, grupo, bono_sucursal, tasa_banco, totales: t, fijos, nomina, por_dia, servicios, egresos, pagos });
+    res.json({ ok: true, desde, hasta, numero_id, sucursal, grupo, bono_sucursal, tasa_banco, totales: t, fijos, nomina, por_dia, servicios, egresos, pagos, material: resumenMaterial(servicios) });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
+
+// Material usado en el periodo (para medir consumo): servicios por pigmento y puntas por numero.
+// Pigmento "light chocolat / Chocolat" o "Light chocolat, Ochre" cuenta una vez para cada pigmento. Cartuchos: "2 puntas #3" = 2 de la #3,
+// "1 Punta # 1 y 1 Punta # 3" = una de cada. "NO APLICA" o vacio no cuenta.
+function _cuentaPuntas(txt) {
+  const r = {}; const re = /(\d+)\s*puntas?\s*#\s*(\d+)/gi; let m;
+  while ((m = re.exec(String(txt || '')))) r['#' + m[2]] = (r['#' + m[2]] || 0) + Number(m[1]);
+  return r;
+}
+function _esNoAplica(v) { return !v || /^\s*no\s*aplica\s*$/i.test(String(v)) || /^\s*0\s*$/.test(String(v)); }
+function resumenMaterial(servicios) {
+  const pig = {}, puntas = {}, porT = {}; let conPig = 0, sinDato = 0;
+  servicios.forEach(s => {
+    const t = s.tecnica_nombre || 'Sin técnica';
+    const pt = porT[t] = porT[t] || { tecnica: t, servicios: 0, pigmentos: {}, puntas: {} };
+    pt.servicios++;
+    if (!s.pigmento && !s.cartuchos) sinDato++;
+    if (!_esNoAplica(s.pigmento)) {
+      conPig++;
+      // el Form junta varios con coma ("Light chocolat, Ochre") y algunas opciones traen "/" ("Negro / Orange")
+      String(s.pigmento).split(/[,\/]/).map(x => x.trim()).filter(x => x && !_esNoAplica(x)).forEach(p => {
+        const k = p.charAt(0).toUpperCase() + p.slice(1).toLowerCase();
+        pig[k] = (pig[k] || 0) + 1; pt.pigmentos[k] = (pt.pigmentos[k] || 0) + 1;
+      });
+    }
+    if (!_esNoAplica(s.cartuchos)) Object.entries(_cuentaPuntas(s.cartuchos)).forEach(([k, n]) => { puntas[k] = (puntas[k] || 0) + n; pt.puntas[k] = (pt.puntas[k] || 0) + n; });
+  });
+  const orden = o => Object.entries(o).sort((a, b) => b[1] - a[1]).map(([nombre, n]) => ({ nombre, n }));
+  return { pigmentos: orden(pig), puntas: orden(puntas).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es', { numeric: true })), servicios_con_pigmento: conPig, servicios_sin_dato: sinDato,
+    por_tecnica: Object.values(porT).map(x => ({ tecnica: x.tecnica, servicios: x.servicios, pigmentos: orden(x.pigmentos), puntas: orden(x.puntas) })) };
+}
 
 // El colaborador debe ser de la sucursal/numero sobre el que opera quien edita.
 async function colaboradorDelNumero(colabId, numero_id, sucursal) {
@@ -2434,6 +2571,14 @@ app.post('/api/corte/ajustes', auth, requireRole('recepcionista', 'admin', 'supe
     const { numero_id, sucursal } = await numeroCorte(req);
     const u = await colaboradorDelNumero(b.colaborador_id, numero_id, sucursal);
     if (!u) return res.status(403).json({ error: 'Ese colaborador no es de tu sucursal' });
+    const campos = ['sueldo', 'retardos', 'multas', 'propinas', 'bono_semanal', 'bono_mensual', 'pre_pago'];
+    const prev = await new Promise(r => db.get('SELECT * FROM corte_ajustes WHERE colaborador_id=? AND periodo_inicio=? AND periodo_fin=?', [u.id, b.desde, b.hasta], (e, x) => r(x || null)));
+    const antes = {}, despues = {}; const cambios = [];
+    campos.forEach(k => { const a = prev ? nz(prev[k]) : 0, d = nz(b[k]); antes[k] = a; despues[k] = d; if (Math.abs(a - d) >= 0.01) cambios.push(`${k.replace('_', ' ')} ${_audM(a)} → ${_audM(d)}`); });
+    // Revisar: suben sueldo, bonos o propinas, o bajan los descuentos (retardos, multas, pre-pago)
+    const sube = ['sueldo', 'propinas', 'bono_semanal', 'bono_mensual'].some(k => despues[k] > antes[k] + 0.009) || ['retardos', 'multas', 'pre_pago'].some(k => despues[k] < antes[k] - 0.009);
+    if (cambios.length) auditarCorte(req, { sucursal, numero_id, accion: prev ? 'editar' : 'crear', entidad: 'ajuste', entidad_id: u.id, riesgo: sube ? 1 : 0, antes: prev ? antes : null, despues,
+      resumen: `Ajustó la nómina de ${_audPrim(u.nombre)} (${b.desde} a ${b.hasta}): ${cambios.join(', ')}` });
     db.run(`INSERT INTO corte_ajustes (sucursal, colaborador_id, colaborador_nombre, periodo_inicio, periodo_fin, sueldo, retardos, multas, propinas, bono_semanal, bono_mensual, pre_pago, notas)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(colaborador_id, periodo_inicio, periodo_fin) DO UPDATE SET sueldo=excluded.sueldo, retardos=excluded.retardos, multas=excluded.multas,
@@ -2448,12 +2593,22 @@ app.post('/api/corte/ajustes', auth, requireRole('recepcionista', 'admin', 'supe
 app.post('/api/corte/fijos', auth, requireRole('recepcionista', 'admin', 'supervisor'), async (req, res) => {
   try {
     const b = req.body || {};
-    const { numero_id } = await numeroCorte(req);
+    const { numero_id, sucursal } = await numeroCorte(req);
     if (!numero_id) return res.status(400).json({ error: 'Selecciona un número/sucursal' });
     if (b.tasa_banco !== undefined && b.tasa_banco !== null && b.tasa_banco !== '') {
       const tb = Math.max(0, Math.min(0.2, nz(b.tasa_banco)));
+      const tbPrevRaw = parseFloat(await configGet('corte_tasa_banco'));
+      const tbPrev = isNaN(tbPrevRaw) ? 0.025 : tbPrevRaw;
+      if (Math.abs(tb - tbPrev) > 0.00001) auditarCorte(req, { sucursal, numero_id, accion: 'editar', entidad: 'tasa_banco', riesgo: 1, antes: { tasa: tbPrev }, despues: { tasa: tb },
+        resumen: `Cambió la comisión bancaria de ${Math.round(tbPrev * 1000) / 10}% a ${Math.round(tb * 1000) / 10}%` });
       db.run('INSERT OR REPLACE INTO configuracion (clave, valor) VALUES (?,?)', ['corte_tasa_banco', String(tb)]);
     }
+    const prevF = await new Promise(r => db.get('SELECT * FROM corte_fijos WHERE numero_id=? AND periodo_inicio=? AND periodo_fin=?', [numero_id, b.desde, b.hasta], (e, x) => r(x || null)));
+    const camposF = ['materia_prima', 'impulso', 'renta', 'corporativo'];
+    const cambiosF = camposF.filter(k => Math.abs((prevF ? nz(prevF[k]) : 0) - nz(b[k])) >= 0.01);
+    if (cambiosF.length) auditarCorte(req, { sucursal, numero_id, accion: prevF ? 'editar' : 'crear', entidad: 'gastos_fijos', riesgo: 1,
+      antes: prevF ? Object.fromEntries(camposF.map(k => [k, nz(prevF[k])])) : null, despues: Object.fromEntries(camposF.map(k => [k, nz(b[k])])),
+      resumen: `Cambió gastos fijos (${b.desde} a ${b.hasta}): ` + cambiosF.map(k => `${k.replace('_', ' ')} ${_audM(prevF ? prevF[k] : 0)} → ${_audM(b[k])}`).join(', ') });
     db.run(`INSERT INTO corte_fijos (numero_id, periodo_inicio, periodo_fin, materia_prima, impulso, renta, corporativo) VALUES (?,?,?,?,?,?,?)
             ON CONFLICT(numero_id, periodo_inicio, periodo_fin) DO UPDATE SET materia_prima=excluded.materia_prima, impulso=excluded.impulso,
               renta=excluded.renta, corporativo=excluded.corporativo, updated_at=CURRENT_TIMESTAMP`,
@@ -2478,13 +2633,80 @@ app.post('/api/corte/pagos', auth, requireRole('recepcionista', 'admin', 'superv
     const fecha = b.fecha ? (String(b.fecha).length === 10 ? b.fecha + ' ' + ahoraMX().slice(11) : b.fecha) : ahoraMX();
     db.run('INSERT INTO corte_pagos (sucursal, numero_id, fecha, colaborador_id, colaborador_nombre, cantidad, tipo, metodo, notas, creado_por) VALUES (?,?,?,?,?,?,?,?,?,?)',
       [sucursal, numero_id, fecha, u.id, u.nombre, nz(b.cantidad), 'Pagado', b.metodo || 'Efectivo', b.notas || null, req.user.id],
-      function (e) { e ? res.status(500).json({ error: e.message }) : (res.json({ ok: true, id: this.lastID }), programarSyncCorte()); });
+      function (e) {
+        if (e) return res.status(500).json({ error: e.message });
+        res.json({ ok: true, id: this.lastID });
+        auditarCorte(req, { sucursal, numero_id, accion: 'crear', entidad: 'pago', entidad_id: this.lastID, riesgo: 0,
+          despues: { fecha, colaborador: u.nombre, cantidad: nz(b.cantidad), metodo: b.metodo || 'Efectivo' },
+          resumen: `Pagó ${_audM(b.cantidad)} a ${_audPrim(u.nombre)} (${b.metodo || 'Efectivo'})` });
+        programarSyncCorte();
+      });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
-app.post('/api/corte/pagos/:id/borrar', auth, requireRole('recepcionista', 'admin', 'supervisor'), (req, res) => {
+app.post('/api/corte/pagos/:id/borrar', auth, requireRole('recepcionista', 'admin', 'supervisor'), async (req, res) => {
   const soloSuyo = req.user.rol === 'recepcionista';
-  db.run("UPDATE corte_pagos SET anulado=1, sheet_estado='pendiente' WHERE id=?" + (soloSuyo ? ' AND numero_id=?' : ''), soloSuyo ? [req.params.id, req.user.numero_id] : [req.params.id],
-    function (e) { e ? res.status(500).json({ error: e.message }) : (res.json({ ok: true, borrados: this.changes }), programarSyncCorte()); });
+  const ant = await new Promise(r => db.get('SELECT * FROM corte_pagos WHERE id=? AND COALESCE(anulado,0)=0' + (soloSuyo ? ' AND numero_id=?' : ''), soloSuyo ? [req.params.id, req.user.numero_id] : [req.params.id], (e, x) => r(x)));
+  if (!ant) return res.json({ ok: true, borrados: 0 });
+  db.run("UPDATE corte_pagos SET anulado=1, sheet_estado='pendiente' WHERE id=?", [ant.id],
+    function (e) {
+      if (e) return res.status(500).json({ error: e.message });
+      res.json({ ok: true, borrados: this.changes });
+      auditarCorte(req, { sucursal: ant.sucursal, numero_id: ant.numero_id, accion: 'borrar', entidad: 'pago', entidad_id: ant.id, riesgo: 2,
+        antes: { fecha: ant.fecha, colaborador: ant.colaborador_nombre, cantidad: nz(ant.cantidad), tipo: ant.tipo, metodo: ant.metodo },
+        resumen: `Borró el pago de ${_audM(ant.cantidad)} a ${_audPrim(ant.colaborador_nombre)} del ${String(ant.fecha).slice(0, 10)}` });
+      programarSyncCorte();
+    });
+});
+
+// Colaboradoras de la sucursal (para que la recepcionista capture un servicio a nombre de una tecnica)
+app.get('/api/corte/colaboradores', auth, requireRole('recepcionista', 'admin', 'supervisor'), async (req, res) => {
+  const { numero_id, sucursal } = await numeroCorte(req);
+  db.all("SELECT id, nombre, rol FROM usuarios WHERE (numero_id=? OR sucursal=?) AND rol IN ('tecnica','recepcionista') ORDER BY CASE rol WHEN 'tecnica' THEN 0 ELSE 1 END, nombre",
+    [numero_id, sucursal], (e, rows) => e ? res.status(500).json({ error: e.message }) : res.json({ ok: true, colaboradores: rows || [] }));
+});
+
+// ----- Bitacora de cambios del corte (gerente/supervisor y admin) -----
+// El supervisor ve solo su sucursal (si tiene una asignada); el admin puede elegir cualquiera.
+function _audSucursalPermitida(req) {
+  if (req.user.rol === 'supervisor' && req.user.sucursal) return req.user.sucursal;
+  return req.query.sucursal || null;
+}
+// Recorre la cadena completa: cada fila debe tener el hash de su contenido y apuntar al hash de la anterior.
+async function verificarCadenaAuditoria() {
+  const rows = await _dbAll('SELECT * FROM corte_auditoria ORDER BY id');
+  let prev = '';
+  for (let i = 0; i < rows.length; i++) {
+    const f = rows[i];
+    if ((f.hash_prev || '') !== prev) return { integra: false, total: rows.length, fila_id: f.id, motivo: i && rows[i - 1].id !== f.id - 1 ? 'faltan filas antes de esta (se borraron)' : 'la cadena no coincide con la fila anterior' };
+    if (_audHash(f) !== f.hash) return { integra: false, total: rows.length, fila_id: f.id, motivo: 'el contenido de esta fila fue modificado' };
+    prev = f.hash;
+  }
+  return { integra: true, total: rows.length };
+}
+app.get('/api/corte/auditoria', auth, requireRole('admin', 'supervisor'), async (req, res) => {
+  try {
+    const suc = _audSucursalPermitida(req);
+    const { desde, hasta, usuario_id, entidad, riesgo } = req.query;
+    const w = ['1=1'], p = [];
+    if (suc) { w.push('sucursal=?'); p.push(suc); }
+    if (desde) { w.push('date(fecha)>=date(?)'); p.push(desde); }
+    if (hasta) { w.push('date(fecha)<=date(?)'); p.push(hasta); }
+    if (usuario_id) { w.push('usuario_id=?'); p.push(usuario_id); }
+    if (entidad) { w.push('entidad=?'); p.push(entidad); }
+    if (riesgo) { w.push('riesgo>=?'); p.push(Number(riesgo)); }
+    const where = w.join(' AND ');
+    const filas = await _dbAll(`SELECT id, fecha, usuario_id, usuario_nombre, rol, sucursal, accion, entidad, entidad_id, resumen, antes, despues, riesgo, ip FROM corte_auditoria WHERE ${where} ORDER BY id DESC LIMIT 1000`, p);
+    const porUsuario = await _dbAll(`SELECT usuario_id, MAX(usuario_nombre) usuario_nombre, MAX(rol) rol, COUNT(*) cambios,
+        SUM(CASE WHEN riesgo>=2 THEN 1 ELSE 0 END) alto, SUM(CASE WHEN riesgo=1 THEN 1 ELSE 0 END) revisar,
+        SUM(CASE WHEN accion IN ('anular','borrar') THEN 1 ELSE 0 END) anulaciones, MAX(fecha) ultimo
+      FROM corte_auditoria WHERE ${where} GROUP BY usuario_id ORDER BY alto DESC, cambios DESC`, p);
+    const k = (await _dbAll(`SELECT COUNT(*) total, SUM(CASE WHEN riesgo>=2 THEN 1 ELSE 0 END) alto, SUM(CASE WHEN riesgo=1 THEN 1 ELSE 0 END) revisar,
+        SUM(CASE WHEN accion IN ('anular','borrar') THEN 1 ELSE 0 END) anulaciones,
+        SUM(CASE WHEN entidad='cierre' AND resumen LIKE '%FALTANTE%' THEN 1 ELSE 0 END) faltantes FROM corte_auditoria WHERE ${where}`, p))[0] || {};
+    const usuarios = await _dbAll(`SELECT DISTINCT usuario_id, usuario_nombre FROM corte_auditoria ${suc ? 'WHERE sucursal=?' : ''} ORDER BY usuario_nombre`, suc ? [suc] : []);
+    res.json({ ok: true, sucursal: suc, fija: req.user.rol === 'supervisor' && !!req.user.sucursal, kpis: k, por_usuario: porUsuario, usuarios, filas,
+      integridad: await verificarCadenaAuditoria() });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 
 // app.listen moved to end
@@ -3112,7 +3334,10 @@ async function _leerHojaCorte(token, sheetId, hoja, ultimaCol, marcaCol) {
 }
 
 const CORTE_HOJAS = {
+  // flag: columna de corte_sheet_config que enciende/apaga esa pestaña. Servicios va apagado por
+  // defecto: las citas se quedan solo en BunnyRabbit y se comparan con el Google Form al final de la semana.
   servicios: {
+    flag: 'escribir_servicios',
     tabla: 'servicios', hoja: 'Respuestas de formulario 1', ultimaCol: 'S', pref: 'BR-S',
     sql: `SELECT s.*, u.nombre_corte FROM servicios s LEFT JOIN usuarios u ON u.id=s.tecnica_id
           WHERE s.numero_id=? AND COALESCE(s.sheet_estado,'pendiente') IN ('pendiente','error') ORDER BY s.id LIMIT 200`,
@@ -3125,11 +3350,13 @@ const CORTE_HOJAS = {
     }
   },
   egresos: {
+    flag: 'escribir_egresos',
     tabla: 'corte_egresos', hoja: 'Egresos', ultimaCol: 'E', pref: 'BR-E',
     sql: `SELECT * FROM corte_egresos WHERE numero_id=? AND COALESCE(sheet_estado,'pendiente') IN ('pendiente','error') ORDER BY id LIMIT 200`,
     fila: e => [_fechaHoja(e.fecha, false, true), _txtHoja((e.anulado ? 'ANULADO - ' : '') + (e.concepto || '')), _monedaHoja(e.anulado ? 0 : e.cantidad), _txtHoja(e.tipo || 'Efectivo'), 'BR-E' + e.id]
   },
   pagos: {
+    flag: 'escribir_pagos',
     tabla: 'corte_pagos', hoja: 'Comisiones Externas', ultimaCol: 'E', pref: 'BR-P',
     sql: `SELECT p.*, u.nombre_corte FROM corte_pagos p LEFT JOIN usuarios u ON u.id=p.colaborador_id
           WHERE p.numero_id=? AND COALESCE(p.sheet_estado,'pendiente') IN ('pendiente','error') ORDER BY p.id LIMIT 200`,
@@ -3181,6 +3408,7 @@ async function sincronizarCorteExcel() {
       // Cada pestaña por separado: si una falla (p. ej. rango protegido) las demas se siguen escribiendo
       let n = 0; const errores = [];
       for (const D of Object.values(CORTE_HOJAS)) {
+        if (!cfg[D.flag]) continue;   // pestaña apagada: esos registros se quedan solo en BunnyRabbit
         try { n += await _syncHojaCorte(token, cfg, D); }
         catch (e) { errores.push(`${D.hoja}: ${e.message}`); console.error('[CORTE→EXCEL]', cfg.sucursal || cfg.numero_id, D.hoja, e.message); }
       }
@@ -3196,12 +3424,16 @@ setTimeout(() => programarSyncCorte(1000), 20000);
 app.get('/api/corte/excel-estado', auth, requireRole('recepcionista', 'admin', 'supervisor'), async (req, res) => {
   try {
     const { numero_id } = await numeroCorte(req);
-    const cfg = await new Promise(r => db.get('SELECT numero_id, sucursal, activo, ultima_sync, ultimo_error, (sheet_id IS NOT NULL AND sheet_id!=\'\') configurada FROM corte_sheet_config WHERE numero_id=?', [numero_id], (e, x) => r(x || null)));
+    const cfg = await new Promise(r => db.get('SELECT numero_id, sucursal, activo, ultima_sync, ultimo_error, escribir_servicios, escribir_egresos, escribir_pagos, (sheet_id IS NOT NULL AND sheet_id!=\'\') configurada FROM corte_sheet_config WHERE numero_id=?', [numero_id], (e, x) => r(x || null)));
     const cuenta = async (tabla) => (await _dbAll(`SELECT COALESCE(sheet_estado,'pendiente') est, COUNT(*) n FROM ${tabla} WHERE numero_id=? GROUP BY est`, [numero_id]));
     const est = { pendiente: 0, error: 0, ok: 0 };
-    for (const t of ['servicios', 'corte_egresos', 'corte_pagos'])
-      (await cuenta(t)).forEach(r => { const k = (r.est === 'enviando') ? 'pendiente' : r.est; if (est[k] !== undefined) est[k] += r.n; });
-    res.json({ ok: true, configurada: !!(cfg && cfg.configurada && cfg.activo), ultima_sync: cfg && cfg.ultima_sync, ultimo_error: cfg && cfg.ultimo_error, ...est });
+    // solo cuentan las pestañas que la app escribe (los servicios ya no van al Excel)
+    for (const D of Object.values(CORTE_HOJAS)) {
+      if (!cfg || !cfg[D.flag]) continue;
+      (await cuenta(D.tabla)).forEach(r => { const k = (r.est === 'enviando') ? 'pendiente' : r.est; if (est[k] !== undefined) est[k] += r.n; });
+    }
+    res.json({ ok: true, configurada: !!(cfg && cfg.configurada && cfg.activo), ultima_sync: cfg && cfg.ultima_sync, ultimo_error: cfg && cfg.ultimo_error,
+      escribe: { servicios: !!(cfg && cfg.escribir_servicios), egresos: !!(cfg && cfg.escribir_egresos), pagos: !!(cfg && cfg.escribir_pagos) }, ...est });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 
@@ -3215,7 +3447,80 @@ app.post('/api/corte/excel-config', auth, requireRole('admin', 'supervisor'), as
   db.run(`INSERT INTO corte_sheet_config (numero_id, sucursal, sheet_id, activo) VALUES (?,?,?,?)
           ON CONFLICT(numero_id) DO UPDATE SET sheet_id=excluded.sheet_id, sucursal=excluded.sucursal, activo=excluded.activo`,
     [b.numero_id, n && n.sucursal, sheetId, b.activo === false ? 0 : 1],
-    e => { if (e) return res.status(500).json({ error: e.message }); res.json({ ok: true, sheet_id: sheetId }); programarSyncCorte(1000); });
+    e => {
+      if (e) return res.status(500).json({ error: e.message });
+      res.json({ ok: true, sheet_id: sheetId }); programarSyncCorte(1000);
+      auditarCorte(req, { sucursal: n && n.sucursal, numero_id: b.numero_id, accion: 'editar', entidad: 'excel', riesgo: 1, despues: { sheet_id: sheetId, activo: b.activo !== false },
+        resumen: `Conectó el Excel del corte a la hoja ${sheetId.slice(0, 10)}…` + (b.activo === false ? ' (apagado)' : '') });
+    });
+});
+
+// ----- Comparar la semana: BunnyRabbit contra el Excel (Google Form "Respuestas de formulario 1") -----
+// Solo lectura. Las filas que escribio la app (marca BR-S) no cuentan: se compara lo que capturaron
+// las tecnicas en el Form contra lo que se registro en BunnyRabbit.
+function _hojaFecha(v) {
+  if (typeof v === 'number') return new Date(Date.UTC(1899, 11, 30) + Math.round(v * 86400000)).toISOString().replace('T', ' ').slice(0, 19);
+  const m = String(v || '').trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+  if (!m) return null;
+  const p = x => String(x || 0).padStart(2, '0');
+  return `${m[3]}-${p(m[2])}-${p(m[1])} ${p(m[4])}:${p(m[5])}:${p(m[6])}`;
+}
+const _normCmp = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+app.get('/api/corte/comparar', auth, requireRole('recepcionista', 'admin', 'supervisor'), async (req, res) => {
+  try {
+    const { numero_id } = await numeroCorte(req);
+    const { desde, hasta } = req.query;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(desde || '') || !/^\d{4}-\d{2}-\d{2}$/.test(hasta || '')) return res.status(400).json({ error: 'Fechas inválidas' });
+    const cfg = await new Promise(r => db.get('SELECT * FROM corte_sheet_config WHERE numero_id=?', [numero_id], (e, x) => r(x || null)));
+    const sheetId = cfg && (cfg.sheet_lectura_id || cfg.sheet_id);
+    if (!sheetId) return res.status(400).json({ error: 'Esta sucursal no tiene Excel del corte conectado' });
+    const token = await googleSheetsToken();
+    if (!token) return res.status(500).json({ error: 'No se pudo conectar con Google' });
+    const url = `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${encodeURIComponent("'Respuestas de formulario 1'!A2:S")}?valueRenderOption=UNFORMATTED_VALUE`;
+    const rows = (await _sheetsReq(token, 'GET', url)).values || [];
+    const usuarios = await _dbAll('SELECT id, nombre, nombre_corte FROM usuarios WHERE nombre_corte IS NOT NULL');
+    const porCorte = {}; usuarios.forEach(u => { porCorte[_normCmp(u.nombre_corte)] = u; });
+    const excel = [];
+    rows.forEach((r, i) => {
+      const f = _hojaFecha(r[0]);
+      if (!f || f.slice(0, 10) < desde || f.slice(0, 10) > hasta) return;
+      if (/^BR-S\d+$/.test(String(r[18] || ''))) return;            // fila escrita por la app
+      if (/^ANULADO/i.test(String(r[7] || ''))) return;
+      const col = String(r[6] || '').trim(), u = porCorte[_normCmp(col)];
+      excel.push({ fila: i + 2, fecha: f, colaborador: u ? u.nombre : col, colaborador_id: u ? u.id : null, cliente: String(r[3] || '').trim(), servicio: String(r[7] || '').trim(),
+        precio: nz(r[8]), pago_anticipo: nz(r[9]), pago_transfer: nz(r[10]), pago_tarjeta: nz(r[11]), pago_efectivo: nz(r[12]), propinas: nz(r[15]) + nz(r[16]) });
+    });
+    const app_ = (await _dbAll('SELECT * FROM servicios WHERE anulado=0 AND numero_id=? AND date(fecha) BETWEEN date(?) AND date(?) ORDER BY fecha', [numero_id, desde, hasta]))
+      .map(s => ({ id: s.id, fecha: s.fecha, colaborador: s.tecnica_nombre, colaborador_id: s.tecnica_id, cliente: s.cliente || '', servicio: s.servicio || s.tipo_servicio || '',
+        precio: nz(s.precio), pago_anticipo: nz(s.pago_anticipo), pago_transfer: nz(s.pago_transfer), pago_tarjeta: nz(s.pago_tarjeta), pago_efectivo: nz(s.pago_efectivo),
+        propinas: nz(s.propina_tarjeta) + nz(s.propina_transfer) }));
+    const mismaPersona = (a, b) => (a.colaborador_id && b.colaborador_id) ? a.colaborador_id === b.colaborador_id : _normCmp(a.colaborador).split(' ')[0] === _normCmp(b.colaborador).split(' ')[0];
+    const primer = s => _normCmp(s).split(' ')[0] || '';
+    const usados = new Set(), coinciden = [], diferencias = [];
+    const pagosIguales = (a, b) => ['pago_efectivo', 'pago_tarjeta', 'pago_transfer', 'pago_anticipo', 'propinas'].every(k => Math.abs(a[k] - b[k]) < 0.01);
+    // 1) mismo dia + misma colaboradora + mismo precio (preferir la misma clienta)
+    excel.forEach(x => {
+      const cands = app_.filter(a => !usados.has(a.id) && a.fecha.slice(0, 10) === x.fecha.slice(0, 10) && mismaPersona(a, x) && Math.abs(a.precio - x.precio) < 0.01);
+      const a = cands.find(c => primer(c.cliente) && primer(c.cliente) === primer(x.cliente)) || cands[0];
+      if (!a) return;
+      usados.add(a.id); x.par = a;
+      if (pagosIguales(a, x)) coinciden.push({ app: a, excel: x }); else diferencias.push({ tipo: 'forma de pago distinta', app: a, excel: x });
+    });
+    // 2) mismo dia + colaboradora + clienta pero distinto precio
+    excel.filter(x => !x.par).forEach(x => {
+      const a = app_.find(c => !usados.has(c.id) && c.fecha.slice(0, 10) === x.fecha.slice(0, 10) && mismaPersona(c, x) && primer(c.cliente) && primer(c.cliente) === primer(x.cliente));
+      if (!a) return;
+      usados.add(a.id); x.par = a; diferencias.push({ tipo: 'precio distinto', app: a, excel: x });
+    });
+    const tot = arr => ({ servicios: arr.length, total: arr.reduce((s, x) => s + x.precio, 0), efectivo: arr.reduce((s, x) => s + x.pago_efectivo, 0), tarjeta: arr.reduce((s, x) => s + x.pago_tarjeta, 0),
+      transferencias: arr.reduce((s, x) => s + x.pago_transfer, 0), anticipos: arr.reduce((s, x) => s + x.pago_anticipo, 0), propinas: arr.reduce((s, x) => s + x.propinas, 0) });
+    const porCol = {};
+    const add = (lado, x) => { const k = _normCmp(x.colaborador).split(' ').slice(0, 2).join(' ') || '—'; const c = porCol[k] = porCol[k] || { nombre: x.colaborador, app_n: 0, app_total: 0, excel_n: 0, excel_total: 0 }; c[lado + '_n']++; c[lado + '_total'] += x.precio; };
+    app_.forEach(x => add('app', x)); excel.forEach(x => add('excel', x));
+    res.json({ ok: true, desde, hasta, hoja: sheetId === (cfg && cfg.sheet_id) ? 'corte' : 'lectura',
+      totales: { app: tot(app_), excel: tot(excel) }, por_colaborador: Object.values(porCol),
+      coinciden: coinciden.length, diferencias: diferencias.map(d => { const { par, ...x } = d.excel; return { tipo: d.tipo, app: d.app, excel: x }; }), solo_app: app_.filter(a => !usados.has(a.id)), solo_excel: excel.filter(x => !x.par).map(x => { const { par, ...r } = x; return r; }) });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 function _cplFecha(s) {
   const m = String(s || '').trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
@@ -3402,39 +3707,64 @@ async function upsertServicioPalomeo(eventId, b, req, ctx) {
   const servicio = b.servicio || ctx.servicio || null;
   const vals = [ctx.sucursal, numero_id, ctx.tecnicaId, tecnicaNombre, cliente, servicio, b.tipo_servicio || null,
     precio, nz(b.pago_efectivo), nz(b.pago_tarjeta), nz(b.pago_transfer), nz(b.pago_anticipo),
-    nz(b.propina_tarjeta), nz(b.propina_transfer), b.observaciones || null, comision, tasa];
-  const existente = await new Promise(r => db.get('SELECT id FROM servicios WHERE event_id=?', [eventId], (e, x) => r(x)));
+    nz(b.propina_tarjeta), nz(b.propina_transfer), b.observaciones || null, b.pigmento || null, b.cartuchos || null, comision, tasa];
+  const existente = await new Promise(r => db.get('SELECT * FROM servicios WHERE event_id=?', [eventId], (e, x) => r(x)));
   if (existente) {
     await new Promise((resolve, reject) => db.run(
       `UPDATE servicios SET sucursal=?, numero_id=?, tecnica_id=?, tecnica_nombre=?, cliente=?, servicio=?, tipo_servicio=?,
          precio=?, pago_efectivo=?, pago_tarjeta=?, pago_transfer=?, pago_anticipo=?, propina_tarjeta=?, propina_transfer=?,
-         observaciones=?, comision=?, comision_tasa=?, anulado=0, sheet_estado='pendiente', updated_at=CURRENT_TIMESTAMP WHERE id=?`,
+         observaciones=?, pigmento=?, cartuchos=?, comision=?, comision_tasa=?, anulado=0, sheet_estado='pendiente', updated_at=CURRENT_TIMESTAMP WHERE id=?`,
       [...vals, existente.id], e => e ? reject(e) : resolve()));
-    return { id: existente.id, comision, tasa, actualizado: true };
+    const nuevo = await new Promise(r => db.get('SELECT * FROM servicios WHERE id=?', [existente.id], (e, x) => r(x)));
+    return { id: existente.id, comision, tasa, actualizado: true, antes: existente, despues: nuevo };
   }
   const id = await new Promise((resolve, reject) => db.run(
     `INSERT INTO servicios (sucursal, numero_id, tecnica_id, tecnica_nombre, cliente, servicio, tipo_servicio,
        precio, pago_efectivo, pago_tarjeta, pago_transfer, pago_anticipo, propina_tarjeta, propina_transfer,
-       observaciones, comision, comision_tasa, event_id, creado_por, fecha)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+       observaciones, pigmento, cartuchos, comision, comision_tasa, event_id, creado_por, fecha)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [...vals, eventId, req.user.id, ctx.fecha ? (String(ctx.fecha).length === 10 ? ctx.fecha + ' ' + ahoraMX().slice(11) : ctx.fecha) : ahoraMX()],
     function (e) { e ? reject(e) : resolve(this.lastID); }));
-  return { id, comision, tasa, creado: true };
+  const nuevo = await new Promise(r => db.get('SELECT * FROM servicios WHERE id=?', [id], (e, x) => r(x)));
+  return { id, comision, tasa, creado: true, despues: nuevo };
+}
+// Bitacora del palomeo: alta, correccion (con antes/despues) o anulacion por "No vino"/desmarcar
+function auditarPalomeo(req, svc) {
+  if (!svc || !svc.despues) return;
+  const s = svc.despues;
+  if (svc.creado || (svc.antes && svc.antes.anulado)) {
+    return auditarCorte(req, { sucursal: s.sucursal, numero_id: s.numero_id, accion: 'crear', entidad: 'servicio', entidad_id: s.id, riesgo: 0, despues: _svFoto(s),
+      resumen: `Palomeó "Vino" de ${_audPrim(s.tecnica_nombre)}: ${s.servicio || s.tipo_servicio || ''} ${_audM(s.precio)} (${_svPagoTxt(s)})` + (s.cliente ? ` · clienta ${s.cliente}` : '') });
+  }
+  const a = svc.antes, fa = _svFoto(a), fb = _svFoto(s);
+  const dif = Object.keys(fb).filter(k => k !== 'anulado' && String(fa[k]) !== String(fb[k]));
+  if (!dif.length) return;
+  auditarCorte(req, { sucursal: s.sucursal, numero_id: s.numero_id, accion: 'editar', entidad: 'servicio', entidad_id: s.id, riesgo: _svRiesgoEdicion(a, s), antes: fa, despues: fb,
+    resumen: `Corrigió el cobro de ${_audPrim(s.tecnica_nombre)} (${s.servicio || s.tipo_servicio || ''}): ` +
+      dif.map(k => typeof fb[k] === 'number' ? `${k} ${_audM(fa[k])} → ${_audM(fb[k])}` : `${k} "${fa[k] || '—'}" → "${fb[k] || '—'}"`).join(', ') });
+}
+async function auditarAnulacionPalomeo(req, eventId, porQue) {
+  const s = await new Promise(r => db.get('SELECT * FROM servicios WHERE event_id=? AND anulado=0', [eventId], (e, x) => r(x)));
+  if (!s) return;
+  auditarCorte(req, { sucursal: s.sucursal, numero_id: s.numero_id, accion: 'anular', entidad: 'servicio', entidad_id: s.id, riesgo: 2, antes: _svFoto(s),
+    resumen: `${porQue} → se anuló el servicio de ${_audPrim(s.tecnica_nombre)}: ${s.servicio || s.tipo_servicio || ''} ${_audM(s.precio)}` + (s.cliente ? ` · clienta ${s.cliente}` : '') });
 }
 
-app.post('/api/asistencias', auth, requireRole('tecnica', 'recepcionista', 'admin', 'supervisor'), (req, res) => {
+app.post('/api/asistencias', auth, requireRole('tecnica', 'recepcionista', 'admin', 'supervisor'), async (req, res) => {
   const { event_id, fecha, cliente, servicio, hora, estado } = req.body;
   if (!event_id) return res.status(400).json({ error: 'event_id requerido' });
   const sucursal = (req.user.rol === 'tecnica' || req.user.rol === 'recepcionista')
     ? req.user.sucursal : (req.body.sucursal || null);
   // Estado vacio = des-marcar (borrar la fila) + anular el servicio ligado (sale del corte)
   if (!estado) {
+    await auditarAnulacionPalomeo(req, event_id, 'Desmarcó "Vino" de la cita');
     db.run("UPDATE servicios SET anulado=1, sheet_estado='pendiente', updated_at=CURRENT_TIMESTAMP WHERE event_id = ?", [event_id], () => programarSyncCorte());
     return db.run('DELETE FROM asistencias WHERE event_id = ?', [event_id],
       err => err ? res.status(500).json({ error: err.message }) : res.json({ ok: true, estado: null }));
   }
   if (!['asistio', 'no_asistio'].includes(estado)) return res.status(400).json({ error: 'Estado invalido' });
   const tecnicaId = req.user.rol === 'tecnica' ? req.user.id : (req.body.tecnica_id || null);
+  if (estado === 'no_asistio') await auditarAnulacionPalomeo(req, event_id, 'Marcó "No vino" en una cita que ya tenía cobro');
   db.run(
     `INSERT INTO asistencias (event_id, sucursal, fecha, cliente, servicio, hora, estado, tecnica_id, marcado_por, updated_at)
      VALUES (?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)
@@ -3453,8 +3783,8 @@ app.post('/api/asistencias', auth, requireRole('tecnica', 'recepcionista', 'admi
       try {
         if (nz(req.body.precio) > 0) svc = await upsertServicioPalomeo(event_id, req.body, req, { sucursal, cliente, servicio, hora, fecha, tecnicaId });
       } catch (e) { console.error('[CORTE palomeo]', e.message); }
-      res.json({ ok: true, estado, servicio: svc });
-      if (svc) programarSyncCorte();
+      res.json({ ok: true, estado, servicio: svc && { id: svc.id, comision: svc.comision, tasa: svc.tasa, creado: !!svc.creado, actualizado: !!svc.actualizado } });
+      if (svc) { auditarPalomeo(req, svc); programarSyncCorte(); }
       // "Vino" -> cruzar por nombre, disparar Purchase y mover a Cerrado
       procesarVinoCapi({ cliente, sucursal }, req.user.rol).catch(e => console.error('[VINO]', e.message));
     }

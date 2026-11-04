@@ -321,6 +321,11 @@
         <select id="cb_propina_metodo" class="cf-input"><option value="Tarjeta">Tarjeta</option><option value="Transferencia">Transferencia</option></select>
       </div>
     </div>
+    <!-- Material usado (mismas opciones que el Google Form, para medir consumo) -->
+    <div class="cf-row">
+      <div class="cf-field"><label>Pigmento utilizado *</label><select id="cb_pigmento" class="cf-input"></select></div>
+      <div class="cf-field"><label>Cartuchos utilizados</label><select id="cb_cartuchos" class="cf-input"></select></div>
+    </div>
     <div style="display:flex;align-items:center;gap:12px;margin-top:6px">
       <button id="cb_btn" class="btn-corte" onclick="guardarCobro()">✓ Guardar cobro</button>
       <button class="asis-btn" onclick="cerrarCobroModal()">Cancelar</button>
@@ -569,6 +574,16 @@ async function marcarAsistencia(eventId, estado) {
 }
 
 // ── Modal de cobro al palomear "Vino" ──
+// Opciones del Google Form (se guardan con el mismo texto para que cuadren con el Excel)
+const PIGMENTOS = ['NO APLICA', 'Negro', 'Negro / Orange', 'light chocolat', 'Chocolat', 'light chocolat / Chocolat', 'Tobacco', 'Light tobacco',
+  'Light tobacco / tobacco', 'Taupe', 'Dark brown', 'Mocha', 'Ochre', 'Pumkin', 'Pecan Pie', 'Peach red', 'Red', 'Orange', 'Sand', 'Baby Pink',
+  'Porcelaine', 'Papaya', 'Strawberry', 'Flying pig pink', 'Sailor jerry red'];
+const CARTUCHOS = ['1 punta #1', '1 punta #3', '2 puntas #1', '2 puntas #3', '1 Punta # 1 y 1 Punta # 3', 'NO APLICA'];
+function llenarMaterialCobro(){
+  const op = (arr, ph) => '<option value="">' + ph + '</option>' + arr.map(v => '<option>' + v + '</option>').join('');
+  document.getElementById('cb_pigmento').innerHTML = op(PIGMENTOS, '— Elige el pigmento —');
+  document.getElementById('cb_cartuchos').innerHTML = op(CARTUCHOS, '— Elige —');
+}
 function toggleMixtoCobro(){ document.getElementById('cb_mixto').style.display = document.getElementById('cb_metodo').value === 'Mixto' ? 'flex' : 'none'; }
 function abrirCobroModal(eventId, info){
   const g = id => document.getElementById(id);
@@ -582,6 +597,8 @@ function abrirCobroModal(eventId, info){
   g('cb_propina').value = '';
   g('cb_propina_metodo').value = 'Tarjeta';
   ['cb_efectivo','cb_tarjeta','cb_transfer','cb_anticipo'].forEach(id => g(id).value = '');
+  if (!g('cb_pigmento').options.length) llenarMaterialCobro();
+  g('cb_pigmento').value = ''; g('cb_cartuchos').value = '';
   toggleMixtoCobro();
   g('cb_msg').textContent = '';
   document.getElementById('cobroModal').classList.add('open');
@@ -592,6 +609,7 @@ async function guardarCobro(){
   const g = id => document.getElementById(id);
   const precio = parseFloat(g('cb_precio').value) || 0;
   if (precio <= 0) { g('cb_msg').innerHTML = '<span style="color:#e74c3c">Pon el precio cobrado</span>'; return; }
+  if (!g('cb_pigmento').value) { g('cb_msg').innerHTML = '<span style="color:#e74c3c">Elige el pigmento utilizado (o NO APLICA)</span>'; g('cb_pigmento').focus(); return; }
   const metodo = g('cb_metodo').value;
   const pago = { pago_efectivo: 0, pago_tarjeta: 0, pago_transfer: 0, pago_anticipo: 0 };
   if (metodo === 'Mixto') {
@@ -608,7 +626,8 @@ async function guardarCobro(){
   const body = {
     event_id: g('cb_event').value, fecha: g('cb_fecha').value || null, hora: '', estado: 'asistio',
     cliente: g('cb_cliente').value.trim() || null, tipo_servicio: g('cb_tipo').value, servicio: g('cb_servicio').value.trim() || null,
-    precio, ...pago, propina_tarjeta: propMet === 'Tarjeta' ? prop : 0, propina_transfer: propMet === 'Transferencia' ? prop : 0
+    precio, ...pago, propina_tarjeta: propMet === 'Tarjeta' ? prop : 0, propina_transfer: propMet === 'Transferencia' ? prop : 0,
+    pigmento: g('cb_pigmento').value, cartuchos: g('cb_cartuchos').value || null
   };
   const btn = g('cb_btn'); btn.disabled = true; btn.textContent = 'Guardando...';
   const r = await api('/api/asistencias', { method: 'POST', body: JSON.stringify(body) });

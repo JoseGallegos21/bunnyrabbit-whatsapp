@@ -162,6 +162,7 @@
   <div class="tab" onclick="switchTab('calendario', this)">📅 Calendario</div>
   <div class="tab" onclick="switchTab('chats', this)">💬 Chats</div>
   <div class="tab" onclick="switchTab('usuarios', this)">👥 Equipo</div>
+  <div class="tab" onclick="switchTab('auditoria', this)">🧾 Auditoría de cortes <span id="audBadge" style="display:none;background:#e74c3c;color:#fff;border-radius:10px;padding:0 6px;font-size:11px;margin-left:2px"></span></div>
 </div>
 
 <div class="content">
@@ -196,6 +197,35 @@
         <tbody id="tablaRecepcionistas"><tr><td colspan="5" class="loading">Cargando...</td></tr></tbody>
       </table>
     </div>
+  </div>
+
+  <!-- TAB AUDITORÍA DE CORTES: quién cambió qué en el sistema de cortes, por sucursal -->
+  <div class="tab-panel" id="tab-auditoria">
+    <div class="section-title">Auditoría del sistema de cortes</div>
+    <p style="color:#8696a0;font-size:13px;margin:-8px 0 16px;max-width:760px">Cada servicio, cobro corregido, anulación, gasto, pago, ajuste de nómina y cierre de caja queda registrado con quién lo hizo y cuándo. Nadie puede editar ni borrar esta bitácora desde la app.</p>
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:14px;flex-wrap:wrap">
+      <select id="audSuc" class="filter-input" style="min-width:200px" onchange="audCargar()"></select>
+      <input type="date" id="audDesde" class="filter-input" style="padding:6px 8px" onchange="audCargar()">
+      <span style="font-size:13px;color:#8696a0">a</span>
+      <input type="date" id="audHasta" class="filter-input" style="padding:6px 8px" onchange="audCargar()">
+      <select id="audUsuario" class="filter-input" onchange="audCargar()"><option value="">Todos los usuarios</option></select>
+      <select id="audEntidad" class="filter-input" onchange="audCargar()">
+        <option value="">Todo</option><option value="servicio">Servicios</option><option value="cierre">Cierres de caja</option><option value="egreso">Gastos</option>
+        <option value="pago">Pagos a colaboradores</option><option value="ajuste">Ajustes de nómina</option><option value="gastos_fijos">Gastos fijos</option><option value="tasa_banco">Comisión bancaria</option><option value="excel">Excel</option>
+      </select>
+      <select id="audRiesgo" class="filter-input" onchange="audCargar()"><option value="">Todos los cambios</option><option value="1">Solo para revisar</option><option value="2">Solo riesgo alto</option></select>
+      <button class="btn-hoy" style="padding:6px 12px" onclick="audSemana(0)">Esta semana</button>
+      <button class="btn-hoy" style="padding:6px 12px" onclick="audSemana(-1)">Semana pasada</button>
+    </div>
+    <div id="audIntegridad" style="margin-bottom:14px"></div>
+    <div class="metricas-grid" id="audKpis"></div>
+    <div class="section-title">Por usuario</div>
+    <div class="tabla-container">
+      <table><thead><tr><th>Usuario</th><th>Rol</th><th>Cambios</th><th>Riesgo alto</th><th>Para revisar</th><th>Anulaciones / borrados</th><th>Último cambio</th></tr></thead>
+        <tbody id="audPorUsuario"><tr><td colspan="7" class="loading">Cargando...</td></tr></tbody></table>
+    </div>
+    <div class="section-title">Historial de cambios</div>
+    <div id="audLista"></div>
   </div>
 
   <!-- TAB SOLICITUDES (remarketing con aprobación) -->
@@ -481,6 +511,86 @@ function switchTab(tab, el) {
   }
   if (tab === 'chats') cargarChats();
   if (tab === 'usuarios') cargarUsuarios();
+  if (tab === 'auditoria') audInit();
+}
+
+// ── AUDITORÍA DE CORTES ──
+const AUD_ACC = { crear: 'Registró', editar: 'Cambió', anular: 'Anuló', borrar: 'Borró', cerrar: 'Cerró caja', recerrar: 'Volvió a cerrar' };
+const AUD_ENT = { servicio: 'Servicio', cierre: 'Cierre de caja', egreso: 'Gasto', pago: 'Pago', ajuste: 'Nómina', gastos_fijos: 'Gastos fijos', tasa_banco: 'Comisión bancaria', excel: 'Excel' };
+let audIniciado = false, audUsuarioSel = '';
+function audYmd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+function audSemana(off) {
+  const h = new Date(); const l = new Date(h.getFullYear(), h.getMonth(), h.getDate() - ((h.getDay() + 6) % 7) + off * 7);
+  const f = new Date(l.getFullYear(), l.getMonth(), l.getDate() + 6);
+  document.getElementById('audDesde').value = audYmd(l); document.getElementById('audHasta').value = audYmd(f);
+  audCargar();
+}
+async function audInit() {
+  if (!audIniciado) {
+    audIniciado = true;
+    if (!sucursalesFiltro.length) { const d = await api('/api/sucursales'); sucursalesFiltro = Array.isArray(d) ? d : []; }
+    const sel = document.getElementById('audSuc');
+    sel.innerHTML = (USER.rol === 'admin' || !USER.sucursal ? '<option value="">Todas las sucursales</option>' : '') +
+      sucursalesFiltro.map(s => '<option value="' + _escAl(s.nombre) + '">' + _escAl(s.nombre) + '</option>').join('');
+    if (USER.sucursal && sucursalesFiltro.some(s => s.nombre === USER.sucursal)) sel.value = USER.sucursal;
+    audSemana(0);
+    return;
+  }
+  audCargar();
+}
+function audMoneda(v) { return typeof v === 'number' ? '$' + v.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : (v === null || v === undefined || v === '' ? '—' : String(v)); }
+function audDetalle(f) {
+  let a = null, d = null; try { a = f.antes ? JSON.parse(f.antes) : null; } catch (e) {} try { d = f.despues ? JSON.parse(f.despues) : null; } catch (e) {}
+  let claves = [...new Set([...Object.keys(a || {}), ...Object.keys(d || {})])];
+  // En un cambio, solo lo que cambió (más el contexto: quién, clienta y servicio)
+  if (a && d) claves = claves.filter(k => ['tecnica', 'cliente', 'servicio', 'colaborador'].includes(k) || String(a[k]) !== String(d[k]));
+  // Al anular o borrar, lo importante es qué se quitó: se ocultan los campos vacíos
+  else claves = claves.filter(k => { const v = (a || d)[k]; return v !== null && v !== '' && v !== 0 && v !== false; });
+  if (!claves.length) return '';
+  const lbl = k => k.replace(/_/g, ' ');
+  return '<table style="margin-top:8px;font-size:12px"><thead><tr><th style="padding:6px 10px">Campo</th>' + (a ? '<th style="padding:6px 10px">Antes</th>' : '') + (d ? '<th style="padding:6px 10px">Después</th>' : '') + '</tr></thead><tbody>' +
+    claves.map(k => {
+      const va = a ? a[k] : undefined, vd = d ? d[k] : undefined, cambio = a && d && String(va) !== String(vd);
+      return '<tr><td style="padding:5px 10px;color:#8696a0">' + _escAl(lbl(k)) + '</td>' + (a ? '<td style="padding:5px 10px">' + _escAl(audMoneda(va)) + '</td>' : '') +
+        (d ? '<td style="padding:5px 10px;' + (cambio ? 'color:#f0b429;font-weight:600' : '') + '">' + _escAl(audMoneda(vd)) + '</td>' : '') + '</tr>';
+    }).join('') + '</tbody></table>';
+}
+async function audCargar() {
+  const q = new URLSearchParams({ sucursal: document.getElementById('audSuc').value, desde: document.getElementById('audDesde').value, hasta: document.getElementById('audHasta').value,
+    usuario_id: document.getElementById('audUsuario').value, entidad: document.getElementById('audEntidad').value, riesgo: document.getElementById('audRiesgo').value });
+  audUsuarioSel = document.getElementById('audUsuario').value;
+  document.getElementById('audLista').innerHTML = '<div class="loading">Cargando...</div>';
+  const d = await api('/api/corte/auditoria?' + q.toString()).catch(() => null);
+  if (!d || !d.ok) { document.getElementById('audLista').innerHTML = '<div style="color:#f15c6d">' + _escAl((d && d.error) || 'No se pudo cargar la auditoría') + '</div>'; return; }
+  if (d.fija) { const s = document.getElementById('audSuc'); s.value = d.sucursal; s.disabled = true; }
+  const us = document.getElementById('audUsuario');
+  us.innerHTML = '<option value="">Todos los usuarios</option>' + d.usuarios.map(u => '<option value="' + u.usuario_id + '">' + _escAl(u.usuario_nombre || ('#' + u.usuario_id)) + '</option>').join('');
+  us.value = audUsuarioSel;
+  const I = d.integridad;
+  document.getElementById('audIntegridad').innerHTML = I.integra
+    ? '<div style="background:#0e2a22;border:1px solid #005c4b;color:#00a884;border-radius:10px;padding:10px 14px;font-size:13px">🔒 Bitácora íntegra: los ' + I.total + ' registros están completos y sin alteraciones.</div>'
+    : '<div style="background:#3a1214;border:1px solid #e74c3c;color:#ff8a80;border-radius:10px;padding:10px 14px;font-size:13px">⚠ <b>La bitácora fue alterada fuera de la app</b> a partir del registro #' + I.fila_id + ': ' + _escAl(I.motivo) + '. Avisa al administrador del sistema.</div>';
+  const k = d.kpis || {};
+  const card = (v, l, s, color) => '<div class="metrica-card"><div class="valor" style="' + (color ? 'color:' + color : '') + '">' + (v || 0) + '</div><div class="label">' + l + '</div><div class="sub">' + s + '</div></div>';
+  document.getElementById('audKpis').innerHTML = card(k.total, 'Cambios', 'en el periodo') + card(k.alto, 'Riesgo alto', 'anulaciones, borrados, faltantes, bajas de precio', k.alto ? '#f15c6d' : '') +
+    card(k.revisar, 'Para revisar', 'correcciones, fechas pasadas, ajustes', k.revisar ? '#f0b429' : '') + card(k.faltantes, 'Faltantes de caja', 'cierres con menos efectivo', k.faltantes ? '#f15c6d' : '');
+  const badge = document.getElementById('audBadge'); if (k.alto) { badge.style.display = ''; badge.textContent = k.alto; } else badge.style.display = 'none';
+  document.getElementById('audPorUsuario').innerHTML = d.por_usuario.length ? d.por_usuario.map(u =>
+    '<tr style="cursor:pointer" onclick="document.getElementById(\'audUsuario\').value=\'' + u.usuario_id + '\';audCargar()"><td><b>' + _escAl(u.usuario_nombre || '—') + '</b></td><td>' + _escAl(u.rol || '') + '</td><td>' + u.cambios + '</td>' +
+    '<td style="color:' + (u.alto ? '#f15c6d' : '#8696a0') + ';font-weight:' + (u.alto ? 700 : 400) + '">' + (u.alto || 0) + '</td><td style="color:' + (u.revisar ? '#f0b429' : '#8696a0') + '">' + (u.revisar || 0) + '</td>' +
+    '<td>' + (u.anulaciones || 0) + '</td><td style="font-size:12px;color:#8696a0">' + _escAl(String(u.ultimo || '').slice(0, 16)) + '</td></tr>').join('')
+    : '<tr><td colspan="7" style="text-align:center;color:#8696a0;padding:16px">Sin cambios en este periodo</td></tr>';
+  const color = { 0: '#2a3942', 1: '#f0b429', 2: '#f15c6d' }, txtR = { 0: 'Normal', 1: 'Revisar', 2: 'Riesgo alto' };
+  document.getElementById('audLista').innerHTML = d.filas.length ? d.filas.map(f =>
+    '<div style="background:#1f2c34;border:1px solid #2a3942;border-left:3px solid ' + color[f.riesgo || 0] + ';border-radius:10px;margin-bottom:8px">' +
+      '<div onclick="const x=this.nextElementSibling;x.style.display=x.style.display===\'none\'?\'block\':\'none\'" style="display:flex;gap:12px;align-items:flex-start;padding:10px 14px;cursor:pointer;flex-wrap:wrap">' +
+        '<span style="font-size:12px;color:#8696a0;min-width:118px;font-variant-numeric:tabular-nums">' + _escAl(String(f.fecha || '').slice(0, 16)) + '</span>' +
+        '<span style="min-width:150px"><b>' + _escAl(f.usuario_nombre || '—') + '</b><div style="font-size:11px;color:#8696a0">' + _escAl(f.rol || '') + (d.fija || !f.sucursal ? '' : ' · ' + _escAl(f.sucursal)) + '</div></span>' +
+        '<span style="flex:1;min-width:240px;font-size:13px;line-height:1.45"><span style="font-size:11px;color:#8696a0;text-transform:uppercase;letter-spacing:.04em">' + _escAl(AUD_ENT[f.entidad] || f.entidad) + ' · ' + _escAl(AUD_ACC[f.accion] || f.accion) + '</span><br>' + _escAl(f.resumen || '') + '</span>' +
+        (f.riesgo ? '<span class="badge" style="background:' + (f.riesgo >= 2 ? '#3a1214' : '#3a2a12') + ';color:' + color[f.riesgo] + '">' + txtR[f.riesgo] + '</span>' : '') +
+      '</div>' +
+      '<div style="display:none;padding:0 14px 12px 14px;border-top:1px solid #2a3942">' + audDetalle(f) + '<div style="font-size:11px;color:#667781;margin-top:6px">Registro #' + f.id + (f.ip ? ' · IP ' + _escAl(f.ip) : '') + '</div></div>' +
+    '</div>').join('') : '<div style="color:#8696a0;text-align:center;padding:24px">Sin cambios con estos filtros.</div>';
 }
 
 // ── MÉTRICAS ──

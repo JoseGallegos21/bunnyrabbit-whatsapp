@@ -1,5 +1,29 @@
 # Changelog — BunnyRabbit
 
+## v1.15.0 — Material, captura en recepción, comparación con el Excel y auditoría (rama `feature/cortes`, noviembre 2026)
+
+### Nuevo
+- **Técnica — pigmento y cartuchos** en el cobro del palomeo, con las opciones exactas del Google Form (pigmento obligatorio, "NO APLICA" disponible). Se guardan en `servicios.pigmento` / `servicios.cartuchos` (antes `upsertServicioPalomeo` los ignoraba).
+- **Recepción — registrar el servicio de una técnica** (Corte → Día → "＋ Registrar servicio de una técnica"): técnica de su sucursal (`GET /api/corte/colaboradores`), fecha no futura, pago dividido que debe sumar el precio, pigmento/cartuchos. Etiqueta "recepción" en la tabla del día.
+- **Material utilizado** en el corte semanal (`material` en `/api/corte/semana`): servicios por pigmento (combinaciones con "/" o "," cuentan para cada pigmento) y puntas #1/#3 por número, total y por técnica.
+- **Servicios ya no se escriben en el Excel**: `corte_sheet_config.escribir_servicios` (default 0); egresos y pagos siguen (`escribir_egresos`, `escribir_pagos` = 1). El indicador del corte lo dice.
+- **Comparar con el Excel** (Corte → Semana, `GET /api/corte/comparar`): lee "Respuestas de formulario 1" en solo lectura (`sheet_lectura_id` o `sheet_id`), ignora filas `BR-S` y anuladas; totales, por colaborador, diferencias (forma de pago / precio) y servicios solo en un lado.
+- **Gerente — Auditoría de cortes** (`supervisor.html` → "🧾 Auditoría de cortes", `GET /api/corte/auditoria`): bitácora `corte_auditoria` de servicios (crear/corregir/anular, incl. palomeo y "No vino"), gastos, pagos, ajustes de nómina, gastos fijos, comisión bancaria, cierres y config del Excel, con antes/después, IP y nivel de riesgo (0 normal, 1 revisar, 2 alto). Supervisor ve solo su sucursal; admin elige. Filtros por fecha, usuario, tipo y riesgo; resumen por usuario.
+- **Integridad de la bitácora**: solo inserción (sin endpoints de edición/borrado), cadena de hashes SHA-256 (`hash_prev` → `hash`); el panel avisa si una fila fue modificada o borrada directo en la base.
+
+### Seguridad
+- Anular servicio: la recepcionista solo puede anular servicios de su número (antes cualquier id) y se pide motivo.
+- Recepcionista: `POST /api/servicios` exige técnica de su sucursal y fecha no futura; sucursal tomada del token.
+
+### Herramientas (lab)
+- `_test_v115.js` — prueba de punta a punta por roles (registro, anulación, palomeo/corrección, cierre, auditoría, detección de alteraciones, material, comparación).
+- Validado: semana real 12–18 oct 2026 cuadra al centavo contra la pestaña Cortes; comparación app vs Form 12–18 oct = 26/26 iguales.
+
+### Pendiente antes de activar en producción
+- Decidir si gastos y pagos también dejan de escribirse en el Excel durante la comparación (hoy sí se escriben).
+- Escribir en "Comisiones Externas" las filas de concepto "Sueldo"/"Bono" de cada semana.
+- Configurar la hoja REAL en `corte_sheet_config` y `usuarios.nombre_corte` en producción.
+
 ## v1.14.0 — Sistema de Cortes (rama `feature/cortes`, octubre 2026)
 
 ### Nuevo

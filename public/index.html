@@ -174,7 +174,17 @@ body{background:#111b21;height:100vh;height:100dvh;display:flex;align-items:cent
 .cx-chip.ab{background:#fff4e5;color:#b25e00}.cx-chip.ce{background:#e8f5e9;color:#2e7d32}
 .cx-seg{display:inline-flex;border:1px solid #075e54;border-radius:8px;overflow:hidden}.cx-seg button{border:none;background:#fff;color:#075e54;padding:0 14px;height:34px;font-size:13px;font-weight:600;cursor:pointer}.cx-seg button.on{background:#075e54;color:#fff}.cx-num{width:78px;padding:5px 6px;border:1px solid #ddd;border-radius:6px;font-size:12px;text-align:right;font-variant-numeric:tabular-nums}.cx-num:focus{outline:none;border-color:#075e54}.cx-mini{border:1px solid #075e54;background:#fff;color:#075e54;border-radius:6px;padding:4px 8px;font-size:12px;cursor:pointer}.cx-mini.pay{background:#075e54;color:#fff}
 .cx-exp td{background:#f6faf8}.cx-expbox{padding:6px 2px}.cx-expgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px}.cx-campo{display:flex;flex-direction:column;gap:4px;font-size:12px;color:#667781}.cx-campo .cx-num{width:100%;box-sizing:border-box}
+.cx-modal{display:none;position:fixed;inset:0;background:rgba(17,27,33,.55);z-index:9999;align-items:center;justify-content:center;padding:16px}
+.cx-modal.open{display:flex}
+.cx-modal-box{background:#fff;border-radius:14px;padding:18px;width:620px;max-width:100%;max-height:92vh;overflow-y:auto;box-shadow:0 10px 40px rgba(0,0,0,.25)}
+.cx-fgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px}
+.cx-f{display:flex;flex-direction:column;gap:4px;font-size:12px;color:#667781}
+.cx-f .cx-in{width:100%;color:#111;background:#fff}
+.cx-tag{display:inline-block;font-size:10px;font-weight:600;padding:1px 6px;border-radius:999px;background:#eef3ff;color:#3451b2;margin-left:4px;vertical-align:middle}
+.cx-barra{height:8px;border-radius:4px;background:#075e54;opacity:.85}
+.cx-cmp-ok{color:#2e7d32;font-weight:600}.cx-cmp-mal{color:#c62828;font-weight:600}
 @media(max-width:820px){.cx-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.cx-row2{grid-template-columns:1fr}}
+@media(max-width:520px){.cx-fgrid{grid-template-columns:1fr}}
 .cal-vistas{display:inline-flex;border:1px solid #ddd;border-radius:8px;overflow:hidden}
 .cal-vistas button{border:none;background:#fff;color:#555;padding:7px 14px;cursor:pointer;font-size:13px;border-right:1px solid #eee}
 .cal-vistas button:last-child{border-right:none}
@@ -685,7 +695,13 @@ body{background:#111b21;height:100vh;height:100dvh;display:flex;align-items:cent
               <div class="cx-card"><div class="cx-h">Ingresos del día</div><div id="cxIngresos"></div></div>
               <div class="cx-card"><div class="cx-h">Cuadre de caja</div><div id="cxCuadre"></div></div>
             </div>
-            <div class="cx-card"><div class="cx-h">Servicios del día</div><div class="cx-wrap" id="cxServicios"></div></div>
+            <div class="cx-card">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+                <div class="cx-h" style="margin:0">Servicios del día</div>
+                <button class="cx-btn" onclick="cxSvAbrir()">＋ Registrar servicio de una técnica</button>
+              </div>
+              <div class="cx-wrap" id="cxServicios"></div>
+            </div>
             <div class="cx-row2">
               <div class="cx-card"><div class="cx-h">Por técnica</div><div class="cx-wrap" id="cxPorTecnica"></div></div>
               <div class="cx-card">
@@ -729,8 +745,63 @@ body{background:#111b21;height:100vh;height:100dvh;display:flex;align-items:cent
               <div class="cx-card"><div class="cx-h">Pagos a colaboradores</div><div id="cxsPagos"></div></div>
             </div>
             <div class="cx-card"><div class="cx-h">Servicios del periodo</div><div class="cx-wrap" id="cxsServicios"></div></div>
-            <div class="cx-card"><div class="cx-h">Gastos del periodo</div><div id="cxsGastos"></div></div>
+            <div class="cx-row2">
+              <div class="cx-card"><div class="cx-h">Material utilizado</div><div id="cxsMaterial"></div></div>
+              <div class="cx-card"><div class="cx-h">Gastos del periodo</div><div id="cxsGastos"></div></div>
+            </div>
+            <div class="cx-card">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+                <div><div class="cx-h" style="margin:0">Comparar con el Excel</div>
+                  <div style="font-size:12px;color:#667781;margin-top:4px">Revisa servicio por servicio lo registrado en BunnyRabbit contra lo que las técnicas capturaron en el Google Form esta semana.</div></div>
+                <button class="cx-btn" id="cxsBtnComparar" onclick="cxsComparar()">Comparar semana</button>
+              </div>
+              <div id="cxsComparar" style="margin-top:12px"></div>
+            </div>
           </div>
+        </div>
+      </div>
+
+      <!-- Modal: la recepcionista registra el servicio cobrado de una técnica -->
+      <div id="cxSvModal" class="cx-modal" onclick="if(event.target===this)cxSvCerrar()">
+        <div class="cx-modal-box">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+            <div class="cx-h" style="margin:0">Registrar servicio de una técnica</div>
+            <button onclick="cxSvCerrar()" style="border:none;background:none;font-size:22px;color:#667781;cursor:pointer;line-height:1">×</button>
+          </div>
+          <div style="font-size:12px;color:#667781;margin-bottom:12px">Para cuando la técnica no lo palomeó o fue una venta sin cita (pomada, retoque de pasillo). Queda en la bitácora a tu nombre.</div>
+          <div class="cx-fgrid">
+            <label class="cx-f">Técnica *<select id="sv_tecnica" class="cx-in"></select></label>
+            <label class="cx-f">Fecha<input id="sv_fecha" type="date" class="cx-in"></label>
+            <label class="cx-f">Clienta<input id="sv_cliente" class="cx-in" placeholder="Nombre completo"></label>
+            <label class="cx-f">Teléfono<input id="sv_tel" class="cx-in" inputmode="tel" placeholder="Opcional"></label>
+            <label class="cx-f">Tipo<select id="sv_tipo" class="cx-in"><option>Micropigmentación</option><option>Pestañas</option><option>Otro</option></select></label>
+            <label class="cx-f">Servicio *<input id="sv_servicio" class="cx-in" list="cxSvLista" placeholder="Ej: Latin Brows"></label>
+            <label class="cx-f">Precio cobrado $ *<input id="sv_precio" type="number" inputmode="decimal" class="cx-in" placeholder="0"></label>
+            <label class="cx-f">¿Cómo pagó?<select id="sv_metodo" class="cx-in" onchange="cxSvMixto()"><option>Efectivo</option><option>Tarjeta</option><option>Transferencia</option><option>Anticipo</option><option value="Mixto">Mixto (dividir)</option></select></label>
+          </div>
+          <div id="sv_mixto" class="cx-fgrid" style="display:none;margin-top:8px">
+            <label class="cx-f">Efectivo $<input id="sv_efe" type="number" class="cx-in" placeholder="0"></label>
+            <label class="cx-f">Tarjeta $<input id="sv_tar" type="number" class="cx-in" placeholder="0"></label>
+            <label class="cx-f">Transferencia $<input id="sv_tra" type="number" class="cx-in" placeholder="0"></label>
+            <label class="cx-f">Anticipo $<input id="sv_ant" type="number" class="cx-in" placeholder="0"></label>
+          </div>
+          <div class="cx-fgrid" style="margin-top:8px">
+            <label class="cx-f">Propina $<input id="sv_prop" type="number" inputmode="decimal" class="cx-in" placeholder="0"></label>
+            <label class="cx-f">Propina por<select id="sv_prop_met" class="cx-in"><option>Tarjeta</option><option>Transferencia</option></select></label>
+            <label class="cx-f">Pigmento utilizado *<select id="sv_pigmento" class="cx-in"></select></label>
+            <label class="cx-f">Cartuchos utilizados<select id="sv_cartuchos" class="cx-in"></select></label>
+          </div>
+          <label class="cx-f" style="margin-top:8px">Observaciones<input id="sv_obs" class="cx-in" placeholder="Opcional"></label>
+          <div style="display:flex;align-items:center;gap:12px;margin-top:14px;flex-wrap:wrap">
+            <button class="cx-btn" id="sv_btn" onclick="cxSvGuardar()">Guardar servicio</button>
+            <button class="cx-mini" onclick="cxSvCerrar()" style="padding:8px 14px">Cancelar</button>
+            <span id="sv_msg" style="font-size:13px"></span>
+          </div>
+          <datalist id="cxSvLista">
+            <option>Microblading</option><option>Microshading</option><option>Efecto Polvo</option><option>Latin Brows</option><option>Delineado</option><option>Eye Liner</option>
+            <option>Pestañas Mink</option><option>Pestañas Volumen</option><option>Pestañas Híbrida</option><option>Retoque Microshading</option><option>Retoque Latin Brows</option>
+            <option>Retoque</option><option>Pomada</option><option>Depilacion y Perfilado de Ceja</option><option>Remoción láser</option>
+          </datalist>
         </div>
       </div>
 
@@ -1558,7 +1629,7 @@ function corteModo(m){
   document.getElementById('cxRango').style.display = m==='semana' ? 'inline-flex' : 'none';
   document.getElementById('cxEstado').style.display = m==='dia' ? '' : 'none';
   document.getElementById('cxAyuda').textContent = m==='dia'
-    ? 'Se arma solo con las citas que las técnicas palomean como “Vino” (con su cobro). Tú registras los egresos y cierras la caja.'
+    ? 'Se arma con las citas que las técnicas palomean como “Vino” (con su cobro) y los servicios que tú registras. Tú registras los egresos y cierras la caja.'
     : 'Corte de la semana: ventas, nómina de cada colaborador (pagado y pendiente), gastos, utilidad y efectivo por día — como el “Corte por fecha” de tu hoja.';
   if(m==='semana'){ if(!cxsDesde) cxsSemanaActual(); cxsCargar(); } else corteCargar();
 }
@@ -1659,6 +1730,51 @@ function cxsCargar(){
     document.getElementById('cxsGastos').innerHTML = eg.length ?
       eg.map(function(e){ return '<div class="cx-linea"><span>'+cxEsc((e.fecha||'').slice(5,10))+' · '+cxEsc(e.concepto||'—')+' <span style="color:#8696a0;font-size:11px">· '+cxEsc(e.tipo||'Efectivo')+'</span></span><span>'+cxMoney(e.cantidad)+'</span></div>'; }).join('')+
       cxLin('Total gastos',t.gastos,true)+'<div style="font-size:11px;color:#8696a0;margin-top:6px">Los gastos se registran en la vista Día.</div>' : '<p style="color:#999;font-size:13px;margin:0">Sin gastos en este periodo (se registran en la vista Día).</p>';
+    cxsPintarMaterial(d.material);
+    document.getElementById('cxsComparar').innerHTML='';
+  });
+}
+// Material: servicios por pigmento (barras) y puntas usadas por número, total y por técnica
+function cxsPintarMaterial(m){
+  var el=document.getElementById('cxsMaterial'); if(!el) return;
+  if(!m || (!m.pigmentos.length && !m.puntas.length)){ el.innerHTML='<p style="color:#999;font-size:13px;margin:0">Sin pigmentos ni puntas registrados en este periodo. Se capturan al palomear “Vino” o al registrar el servicio.</p>'; return; }
+  var max=Math.max.apply(null,m.pigmentos.map(function(p){ return p.n; }).concat([1]));
+  var html='<div style="font-size:12px;color:#667781;margin-bottom:6px">Pigmentos · servicios en que se usó</div>'+
+    m.pigmentos.map(function(p){ return '<div style="display:grid;grid-template-columns:120px 1fr 28px;gap:8px;align-items:center;font-size:13px;margin:3px 0"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+cxEsc(p.nombre)+'</span><div style="background:#eef2f1;border-radius:4px"><div class="cx-barra" style="width:'+Math.max(4,Math.round(p.n/max*100))+'%"></div></div><b style="text-align:right;font-variant-numeric:tabular-nums">'+p.n+'</b></div>'; }).join('')+
+    '<div style="font-size:12px;color:#667781;margin:12px 0 6px">Cartuchos (puntas usadas)</div>'+
+    (m.puntas.length ? '<div style="display:flex;gap:8px;flex-wrap:wrap">'+m.puntas.map(function(p){ return '<span class="cx-chip" style="background:#e8f3f0;color:#075e54">Punta '+cxEsc(p.nombre)+': <b>'+p.n+'</b></span>'; }).join('')+'</div>' : '<span style="font-size:13px;color:#999">—</span>');
+  var porT=(m.por_tecnica||[]).filter(function(x){ return x.pigmentos.length||x.puntas.length; });
+  if(porT.length) html+='<div style="font-size:12px;color:#667781;margin:12px 0 4px">Por técnica</div>'+porT.map(function(x){
+    return '<div class="cx-linea" style="display:block"><b>'+cxEsc(cxPrim(x.tecnica))+'</b> <span style="color:#8696a0;font-size:12px">· '+x.servicios+' serv.</span><div style="font-size:12px;color:#444;margin-top:2px">'+
+      (x.puntas.map(function(p){ return 'Punta '+cxEsc(p.nombre)+': '+p.n; }).join(' · ')||'sin puntas')+' — '+x.pigmentos.slice(0,4).map(function(p){ return cxEsc(p.nombre)+' ('+p.n+')'; }).join(', ')+'</div></div>'; }).join('');
+  if(m.servicios_sin_dato) html+='<div style="font-size:11px;color:#b25e00;margin-top:8px">⚠ '+m.servicios_sin_dato+' servicio(s) sin pigmento ni cartuchos capturados.</div>';
+  el.innerHTML=html;
+}
+// Comparar la semana contra el Google Form del Excel (solo lectura)
+function cxsComparar(){
+  var el=document.getElementById('cxsComparar'), b=document.getElementById('cxsBtnComparar');
+  b.disabled=true; el.innerHTML='<span style="font-size:13px;color:#667781">Leyendo el Excel…</span>';
+  cxApi('/api/corte/comparar?desde='+cxsDesde+'&hasta='+cxsHasta+cxNumQ()).then(function(d){
+    b.disabled=false;
+    if(!d||!d.ok){ el.innerHTML='<span style="color:#c62828;font-size:13px">'+cxEsc((d&&d.error)||'No se pudo comparar')+'</span>'; return; }
+    var A=d.totales.app, X=d.totales.excel;
+    var fila=function(lbl,a,x,dinero){ var ok=Math.abs(a-x)<0.01; return '<tr><td>'+lbl+'</td><td class="n">'+(dinero?cxMoney(a):a)+'</td><td class="n">'+(dinero?cxMoney(x):x)+'</td><td class="n '+(ok?'cx-cmp-ok':'cx-cmp-mal')+'">'+(ok?'✓':(dinero?cxMoney(a-x):(a-x>0?'+':'')+(a-x)))+'</td></tr>'; };
+    var limpio = !d.diferencias.length && !d.solo_app.length && !d.solo_excel.length;
+    var html='<div style="font-size:13px;margin-bottom:10px">'+(limpio?'<span class="cx-chip ce">✓ Todo coincide</span> ':'<span class="cx-chip" style="background:#fdecea;color:#c62828">'+(d.diferencias.length+d.solo_app.length+d.solo_excel.length)+' cosa(s) por revisar</span> ')+
+      '<span style="color:#667781">'+d.coinciden+' servicio(s) iguales en los dos lados</span></div>'+
+      '<div class="cx-row2"><div class="cx-wrap"><table class="cx-tabla"><thead><tr><th>Concepto</th><th class="n">BunnyRabbit</th><th class="n">Excel</th><th class="n">Diferencia</th></tr></thead><tbody>'+
+      fila('Servicios',A.servicios,X.servicios,false)+fila('Total',A.total,X.total,true)+fila('Efectivo',A.efectivo,X.efectivo,true)+fila('Tarjeta',A.tarjeta,X.tarjeta,true)+
+      fila('Transferencias',A.transferencias,X.transferencias,true)+fila('Anticipos',A.anticipos,X.anticipos,true)+fila('Propinas',A.propinas,X.propinas,true)+'</tbody></table></div>'+
+      '<div class="cx-wrap"><table class="cx-tabla"><thead><tr><th>Colaborador</th><th class="n">App</th><th class="n">Excel</th><th class="n">Dif.</th></tr></thead><tbody>'+
+      d.por_colaborador.map(function(c){ var ok=Math.abs(c.app_total-c.excel_total)<0.01 && c.app_n===c.excel_n; return '<tr><td>'+cxEsc(cxPrim(c.nombre))+'</td><td class="n">'+c.app_n+' · '+cxMoney(c.app_total)+'</td><td class="n">'+c.excel_n+' · '+cxMoney(c.excel_total)+'</td><td class="n '+(ok?'cx-cmp-ok':'cx-cmp-mal')+'">'+(ok?'✓':cxMoney(c.app_total-c.excel_total))+'</td></tr>'; }).join('')+
+      '</tbody></table></div></div>';
+    var svc=function(s){ return cxEsc((s.fecha||'').slice(5,16).replace(' ',' · '))+' · <b>'+cxEsc(cxPrim(s.colaborador))+'</b> · '+cxEsc(s.servicio||'')+' · '+cxEsc(s.cliente||'—')+' · '+cxMoney(s.precio); };
+    var pagos=function(s){ return [['Efe',s.pago_efectivo],['Tar',s.pago_tarjeta],['Tra',s.pago_transfer],['Ant',s.pago_anticipo],['Prop',s.propinas]].filter(function(x){ return x[1]; }).map(function(x){ return x[0]+' '+cxMoney(x[1]); }).join(' + ')||'sin pago'; };
+    if(d.diferencias.length) html+='<div class="cx-h" style="margin:14px 0 6px;font-size:14px">Diferencias ('+d.diferencias.length+')</div>'+d.diferencias.map(function(x){
+      return '<div class="cx-linea" style="display:block"><span class="cx-chip" style="background:#fff4e5;color:#b25e00">'+cxEsc(x.tipo)+'</span> '+svc(x.excel)+'<div style="font-size:12px;margin-top:3px"><span style="color:#667781">App:</span> '+cxMoney(x.app.precio)+' ('+pagos(x.app)+') · <span style="color:#667781">Excel fila '+x.excel.fila+':</span> '+cxMoney(x.excel.precio)+' ('+pagos(x.excel)+')</div></div>'; }).join('');
+    if(d.solo_excel.length) html+='<div class="cx-h" style="margin:14px 0 6px;font-size:14px">En el Excel pero no en BunnyRabbit ('+d.solo_excel.length+')</div>'+d.solo_excel.map(function(x){ return '<div class="cx-linea"><span>'+svc(x)+'</span><span style="color:#8696a0;font-size:12px">fila '+x.fila+'</span></div>'; }).join('');
+    if(d.solo_app.length) html+='<div class="cx-h" style="margin:14px 0 6px;font-size:14px">En BunnyRabbit pero no en el Excel ('+d.solo_app.length+')</div>'+d.solo_app.map(function(x){ return '<div class="cx-linea"><span>'+svc(x)+'</span><span style="color:#8696a0;font-size:12px">'+pagos(x)+'</span></div>'; }).join('');
+    el.innerHTML=html;
   });
 }
 function cxsVal(id){ var e=document.getElementById(id); return e ? (parseFloat(e.value)||0) : 0; }
@@ -1710,6 +1826,8 @@ function cxExcelEstado(){
     if(e.error>0){ var prot=/protected/i.test(e.ultimo_error||''); el.innerHTML='<span style="color:#c62828">📗 Excel: ⚠ '+e.error+' registro(s) sin escribir — '+(prot?'la hoja tiene protegida la columna de fecha; la dueña debe permitir editar a la cuenta de servicio':'se reintenta solo cada 5 min'+(e.ultimo_error?' ('+cxEsc(String(e.ultimo_error).slice(0,90))+')':''))+'</span>'; }
     else if(e.pendiente>0) el.innerHTML='<span style="color:#b25e00">📗 Excel: ⏳ '+e.pendiente+' cambio(s) por enviar…</span>';
     else el.innerHTML='<span style="color:#2e7d32">📗 Excel: ✓ al día · última sincronización '+hora+'</span>';
+    var es=e.escribe||{}, va=[es.egresos?'gastos':null, es.pagos?'pagos':null].filter(Boolean);
+    if(!es.servicios) el.innerHTML+='<span style="color:#8696a0"> · los servicios se quedan solo en BunnyRabbit'+(va.length?' (al Excel van '+va.join(' y ')+')':'')+'</span>';
   });
 }
 function corteCargar(){
@@ -1736,9 +1854,14 @@ function corteCargar(){
       '<div style="height:12px"></div>'+cxLin('Terminal (tarjeta)',t.tarjeta_neto)+cxLin('Transferencias netas',t.transfer_neto)+cxLin('Comisiones de técnicas del día',t.comisiones);
     var sv=d.servicios;
     document.getElementById('cxServicios').innerHTML = sv.length ?
-      '<table class="cx-tabla"><thead><tr><th>Hora</th><th>Técnica</th><th>Clienta</th><th>Servicio</th><th class="n">Precio</th><th class="n">Efectivo</th><th class="n">Tarjeta</th><th class="n">Transfer</th><th class="n">Anticipo</th><th class="n">Propina</th></tr></thead><tbody>'+
-      sv.map(function(s){ return '<tr><td>'+cxEsc((s.fecha||'').slice(11,16))+'</td><td>'+cxEsc(cxPrim(s.tecnica_nombre))+'</td><td>'+cxEsc(s.cliente||'—')+'</td><td>'+cxEsc(s.servicio||s.tipo_servicio||'')+'</td><td class="n">'+cxMoney(s.precio)+'</td><td class="n">'+cxCero(s.pago_efectivo)+'</td><td class="n">'+cxCero(s.pago_tarjeta)+'</td><td class="n">'+cxCero(s.pago_transfer)+'</td><td class="n">'+cxCero(s.pago_anticipo)+'</td><td class="n">'+cxCero((s.propina_tarjeta||0)+(s.propina_transfer||0))+'</td></tr>'; }).join('')+
-      '</tbody></table>' : '<p style="color:#999;font-size:13px;margin:0">Aún no hay servicios palomeados este día.</p>';
+      '<table class="cx-tabla"><thead><tr><th>Hora</th><th>Técnica</th><th>Clienta</th><th>Servicio</th><th class="n">Precio</th><th class="n">Efectivo</th><th class="n">Tarjeta</th><th class="n">Transfer</th><th class="n">Anticipo</th><th class="n">Propina</th><th></th></tr></thead><tbody>'+
+      sv.map(function(s){
+        var porRecepcion = !s.event_id && s.creado_por && s.creado_por!==s.tecnica_id;
+        var mat = [s.pigmento, s.cartuchos].filter(function(x){ return x && !/^no aplica$/i.test(x); }).join(' · ');
+        return '<tr><td>'+cxEsc((s.fecha||'').slice(11,16))+'</td><td>'+cxEsc(cxPrim(s.tecnica_nombre))+(porRecepcion?'<span class="cx-tag" title="Lo registró la recepción">recepción</span>':'')+'</td><td>'+cxEsc(s.cliente||'—')+'</td>'+
+          '<td>'+cxEsc(s.servicio||s.tipo_servicio||'')+(mat?'<div style="font-size:11px;color:#8696a0">'+cxEsc(mat)+'</div>':'')+'</td><td class="n">'+cxMoney(s.precio)+'</td><td class="n">'+cxCero(s.pago_efectivo)+'</td><td class="n">'+cxCero(s.pago_tarjeta)+'</td><td class="n">'+cxCero(s.pago_transfer)+'</td><td class="n">'+cxCero(s.pago_anticipo)+'</td><td class="n">'+cxCero((s.propina_tarjeta||0)+(s.propina_transfer||0))+'</td>'+
+          '<td class="n"><button onclick="cxSvAnular('+s.id+')" title="Anular servicio" style="border:none;background:none;color:#c62828;cursor:pointer;font-size:14px">✕</button></td></tr>'; }).join('')+
+      '</tbody></table>' : '<p style="color:#999;font-size:13px;margin:0">Aún no hay servicios este día. Se llenan cuando la técnica palomea “Vino”, o regístralos tú con el botón de arriba.</p>';
     var pt=d.por_tecnica;
     document.getElementById('cxPorTecnica').innerHTML = pt.length ?
       '<table class="cx-tabla"><thead><tr><th>Técnica</th><th class="n">Serv.</th><th class="n">Vendido</th><th class="n">Comisión</th><th class="n">Propinas</th></tr></thead><tbody>'+
@@ -1762,6 +1885,63 @@ function corteCargar(){
     corteDifLive();
   });
 }
+// ----- La recepcionista registra el servicio cobrado de una técnica -----
+var CX_PIGMENTOS=['NO APLICA','Negro','Negro / Orange','light chocolat','Chocolat','light chocolat / Chocolat','Tobacco','Light tobacco','Light tobacco / tobacco','Taupe','Dark brown','Mocha','Ochre','Pumkin','Pecan Pie','Peach red','Red','Orange','Sand','Baby Pink','Porcelaine','Papaya','Strawberry','Flying pig pink','Sailor jerry red'];
+var CX_CARTUCHOS=['1 punta #1','1 punta #3','2 puntas #1','2 puntas #3','1 Punta # 1 y 1 Punta # 3','NO APLICA'];
+function cxSvMixto(){ document.getElementById('sv_mixto').style.display = document.getElementById('sv_metodo').value==='Mixto' ? 'grid' : 'none'; }
+function cxSvCerrar(){ document.getElementById('cxSvModal').classList.remove('open'); }
+function cxSvAbrir(){
+  var g=function(id){ return document.getElementById(id); };
+  var op=function(arr,ph){ return '<option value="">'+ph+'</option>'+arr.map(function(v){ return '<option>'+cxEsc(v)+'</option>'; }).join(''); };
+  g('sv_pigmento').innerHTML=op(CX_PIGMENTOS,'— Elige el pigmento —');
+  g('sv_cartuchos').innerHTML=op(CX_CARTUCHOS,'— Elige —');
+  ['sv_cliente','sv_tel','sv_servicio','sv_precio','sv_efe','sv_tar','sv_tra','sv_ant','sv_prop','sv_obs'].forEach(function(id){ g(id).value=''; });
+  g('sv_tipo').value='Micropigmentación'; g('sv_metodo').value='Efectivo'; g('sv_prop_met').value='Tarjeta'; cxSvMixto();
+  var hoy=cxYmd(new Date()); g('sv_fecha').max=hoy; g('sv_fecha').value = (cxFecha && cxFecha<=hoy) ? cxFecha : hoy;
+  g('sv_msg').textContent='';
+  g('sv_tecnica').innerHTML='<option value="">Cargando…</option>';
+  g('cxSvModal').classList.add('open');
+  cxApi('/api/corte/colaboradores?x=1'+cxNumQ()).then(function(d){
+    var cs=(d&&d.colaboradores)||[];
+    g('sv_tecnica').innerHTML = cs.length ? '<option value="">— ¿Quién hizo el servicio? —</option>'+cs.map(function(c){ return '<option value="'+c.id+'">'+cxEsc(c.nombre)+(c.rol==='recepcionista'?' (recepción)':'')+'</option>'; }).join('')
+      : '<option value="">No hay técnicas dadas de alta en tu sucursal</option>';
+  });
+}
+function cxSvGuardar(){
+  var g=function(id){ return document.getElementById(id); }, v=function(id){ return parseFloat(g(id).value)||0; };
+  var msg=g('sv_msg'), err=function(t){ msg.innerHTML='<span style="color:#c62828">'+cxEsc(t)+'</span>'; };
+  var tec=g('sv_tecnica').value, precio=v('sv_precio'), servicio=g('sv_servicio').value.trim();
+  if(!tec) return err('Elige la técnica');
+  if(!servicio) return err('Escribe el servicio');
+  if(precio<=0) return err('Pon el precio cobrado');
+  if(!g('sv_pigmento').value) return err('Elige el pigmento (o NO APLICA)');
+  var met=g('sv_metodo').value, p={pago_efectivo:0,pago_tarjeta:0,pago_transfer:0,pago_anticipo:0};
+  if(met==='Mixto'){
+    p.pago_efectivo=v('sv_efe'); p.pago_tarjeta=v('sv_tar'); p.pago_transfer=v('sv_tra'); p.pago_anticipo=v('sv_ant');
+    var suma=Math.round((p.pago_efectivo+p.pago_tarjeta+p.pago_transfer+p.pago_anticipo)*100)/100;
+    if(Math.abs(suma-precio)>=0.01) return err('El pago dividido suma '+cxMoney(suma)+' y el precio es '+cxMoney(precio));
+  } else p[{Efectivo:'pago_efectivo',Tarjeta:'pago_tarjeta',Transferencia:'pago_transfer',Anticipo:'pago_anticipo'}[met]]=precio;
+  var prop=v('sv_prop'), propMet=g('sv_prop_met').value;
+  var body=Object.assign({tecnica_id:Number(tec), fecha:g('sv_fecha').value||null, cliente:g('sv_cliente').value.trim()||null, telefono:g('sv_tel').value.trim()||null,
+    tipo_servicio:g('sv_tipo').value, servicio:servicio, precio:precio, propina_tarjeta:propMet==='Tarjeta'?prop:0, propina_transfer:propMet==='Transferencia'?prop:0,
+    pigmento:g('sv_pigmento').value, cartuchos:g('sv_cartuchos').value||null, observaciones:g('sv_obs').value.trim()||null, numero_id:numActivo()||undefined}, p);
+  var b=g('sv_btn'); b.disabled=true; msg.textContent='Guardando…';
+  cxApi('/api/servicios',{method:'POST',body:JSON.stringify(body)}).then(function(r){
+    b.disabled=false;
+    if(r&&r.ok){ cxSvCerrar(); if(body.fecha && body.fecha!==cxFecha){ cxFecha=body.fecha; } corteCargar(); }
+    else err((r&&r.error)||'No se pudo guardar');
+  });
+}
+function cxSvAnular(id){
+  var s=(cxData&&cxData.servicios||[]).filter(function(x){ return x.id===id; })[0];
+  var motivo=prompt('¿Por qué se anula '+(s?('"'+(s.servicio||s.tipo_servicio||'')+'" de '+cxMoney(s.precio)):'este servicio')+'?\n\nQueda registrado en la bitácora del gerente.');
+  if(motivo===null) return;
+  if(!motivo.trim()){ alert('Escribe el motivo para poder anularlo'); return; }
+  cxApi('/api/servicios/'+id+'/anular',{method:'POST',body:JSON.stringify({motivo:motivo.trim()})}).then(function(r){
+    if(r&&r.ok) corteCargar(); else alert((r&&r.error)||'No se pudo anular');
+  });
+}
+
 function corteDifLive(){
   var el=document.getElementById('cxDif'); if(!el) return;
   var v=document.getElementById('cxContado').value;

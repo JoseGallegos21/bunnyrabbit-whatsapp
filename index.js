@@ -274,11 +274,11 @@ db.serialize(() => {
   ensureColumns('corte_egresos', [['anulado', 'INTEGER DEFAULT 0'], ...colsSync]);
   ensureColumns('corte_pagos', [['anulado', 'INTEGER DEFAULT 0'], ...colsSync]);
   ensureColumns('usuarios', [['nombre_corte', 'TEXT']]);   // nombre del colaborador tal como aparece en el Excel del corte
-  // Que pestañas del Excel escribe la app. Servicios apagado: las citas se quedan solo en BunnyRabbit
-  // y se comparan contra el Google Form al final de la semana. sheet_lectura_id = hoja para comparar
-  // (si es NULL se usa sheet_id).
-  ensureColumns('corte_sheet_config', [['escribir_servicios', 'INTEGER DEFAULT 0'], ['escribir_egresos', 'INTEGER DEFAULT 1'],
-    ['escribir_pagos', 'INTEGER DEFAULT 1'], ['sheet_lectura_id', 'TEXT']]);
+  // Que pestañas del Excel escribe la app. Todo apagado: servicios, gastos y pagos se quedan solo en
+  // BunnyRabbit y se comparan contra el Excel (que se sigue llenando a mano) al final de la semana.
+  // sheet_lectura_id = hoja para comparar (si es NULL se usa sheet_id).
+  ensureColumns('corte_sheet_config', [['escribir_servicios', 'INTEGER DEFAULT 0'], ['escribir_egresos', 'INTEGER DEFAULT 0'],
+    ['escribir_pagos', 'INTEGER DEFAULT 0'], ['sheet_lectura_id', 'TEXT']]);
   ensureColumns('numeros', [
     ['waba_id', 'TEXT'],
     ['pixel_id', 'TEXT'], ['capi_token', 'TEXT'], ['capi_version', "TEXT DEFAULT 'v21.0'"],
@@ -3334,8 +3334,8 @@ async function _leerHojaCorte(token, sheetId, hoja, ultimaCol, marcaCol) {
 }
 
 const CORTE_HOJAS = {
-  // flag: columna de corte_sheet_config que enciende/apaga esa pestaña. Servicios va apagado por
-  // defecto: las citas se quedan solo en BunnyRabbit y se comparan con el Google Form al final de la semana.
+  // flag: columna de corte_sheet_config que enciende/apaga esa pestaña. Las tres van apagadas por
+  // defecto: todo se queda en BunnyRabbit y se compara con el Excel al final de la semana.
   servicios: {
     flag: 'escribir_servicios',
     tabla: 'servicios', hoja: 'Respuestas de formulario 1', ultimaCol: 'S', pref: 'BR-S',
@@ -3426,11 +3426,12 @@ app.get('/api/corte/excel-estado', auth, requireRole('recepcionista', 'admin', '
     const { numero_id } = await numeroCorte(req);
     const cfg = await new Promise(r => db.get('SELECT numero_id, sucursal, activo, ultima_sync, ultimo_error, escribir_servicios, escribir_egresos, escribir_pagos, (sheet_id IS NOT NULL AND sheet_id!=\'\') configurada FROM corte_sheet_config WHERE numero_id=?', [numero_id], (e, x) => r(x || null)));
     const cuenta = async (tabla) => (await _dbAll(`SELECT COALESCE(sheet_estado,'pendiente') est, COUNT(*) n FROM ${tabla} WHERE numero_id=? GROUP BY est`, [numero_id]));
-    const est = { pendiente: 0, error: 0, ok: 0 };
-    // solo cuentan las pestañas que la app escribe (los servicios ya no van al Excel)
+    // 'enviados' (no 'ok'): al esparcirse en la respuesta, un contador llamado ok pisaria el ok:true
+    const est = { pendiente: 0, error: 0, enviados: 0 };
+    // solo cuentan las pestañas que la app escribe
     for (const D of Object.values(CORTE_HOJAS)) {
       if (!cfg || !cfg[D.flag]) continue;
-      (await cuenta(D.tabla)).forEach(r => { const k = (r.est === 'enviando') ? 'pendiente' : r.est; if (est[k] !== undefined) est[k] += r.n; });
+      (await cuenta(D.tabla)).forEach(r => { const k = r.est === 'enviando' ? 'pendiente' : (r.est === 'ok' ? 'enviados' : r.est); if (est[k] !== undefined) est[k] += r.n; });
     }
     res.json({ ok: true, configurada: !!(cfg && cfg.configurada && cfg.activo), ultima_sync: cfg && cfg.ultima_sync, ultimo_error: cfg && cfg.ultimo_error,
       escribe: { servicios: !!(cfg && cfg.escribir_servicios), egresos: !!(cfg && cfg.escribir_egresos), pagos: !!(cfg && cfg.escribir_pagos) }, ...est });
@@ -3476,8 +3477,9 @@ app.get('/api/corte/comparar', auth, requireRole('recepcionista', 'admin', 'supe
     if (!sheetId) return res.status(400).json({ error: 'Esta sucursal no tiene Excel del corte conectado' });
     const token = await googleSheetsToken();
     if (!token) return res.status(500).json({ error: 'No se pudo conectar con Google' });
-    const url = `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${encodeURIComponent("'Respuestas de formulario 1'!A2:S")}?valueRenderOption=UNFORMATTED_VALUE`;
-    const rows = (await _sheetsReq(token, 'GET', url)).values || [];
+    const rangos = ["'Respuestas de formulario 1'!A2:S", "'Egresos'!A2:E", "'Comisiones Externas'!A2:E"];
+    const lote = await _sheetsReq(token, 'GET', `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values:batchGet?` + rangos.map(r => 'ranges=' + encodeURIComponent(r)).join('&') + '&valueRenderOption=UNFORMATTED_VALUE');
+    const [rows, rowsEg, rowsPag] = (lote.valueRanges || []).map(v => v.values || []);
     const usuarios = await _dbAll('SELECT id, nombre, nombre_corte FROM usuarios WHERE nombre_corte IS NOT NULL');
     const porCorte = {}; usuarios.forEach(u => { porCorte[_normCmp(u.nombre_corte)] = u; });
     const excel = [];
@@ -3517,7 +3519,34 @@ app.get('/api/corte/comparar', auth, requireRole('recepcionista', 'admin', 'supe
     const porCol = {};
     const add = (lado, x) => { const k = _normCmp(x.colaborador).split(' ').slice(0, 2).join(' ') || '—'; const c = porCol[k] = porCol[k] || { nombre: x.colaborador, app_n: 0, app_total: 0, excel_n: 0, excel_total: 0 }; c[lado + '_n']++; c[lado + '_total'] += x.precio; };
     app_.forEach(x => add('app', x)); excel.forEach(x => add('excel', x));
-    res.json({ ok: true, desde, hasta, hoja: sheetId === (cfg && cfg.sheet_id) ? 'corte' : 'lectura',
+
+    // Gastos (pestaña Egresos) y pagos a colaboradores (Comisiones Externas, tipo Pagado/Comisión).
+    // Se emparejan por monto (y colaboradora en pagos), preferentemente el mismo dia; si no, cualquier dia del periodo.
+    const enRango = f => f && f.slice(0, 10) >= desde && f.slice(0, 10) <= hasta;
+    const exEg = rowsEg.map((r, i) => ({ fila: i + 2, fecha: _hojaFecha(r[0]), concepto: String(r[1] || '').trim(), cantidad: nz(r[2]), tipo: String(r[3] || '').trim() || 'Efectivo', marca: String(r[4] || '') }))
+      .filter(x => enRango(x.fecha) && x.cantidad && !/^BR-E\d+$/.test(x.marca) && !/^ANULADO/i.test(x.concepto));
+    const exPag = rowsPag.map((r, i) => { const nom = String(r[1] || '').trim(), u = porCorte[_normCmp(nom)];
+      return { fila: i + 2, fecha: _hojaFecha(r[0]), colaborador: u ? u.nombre : nom, colaborador_id: u ? u.id : null, cantidad: nz(r[2]), tipo: String(r[3] || '').trim(), marca: String(r[4] || '') }; })
+      .filter(x => enRango(x.fecha) && x.cantidad && /^(pagado|comisi[oó]n)$/i.test(x.tipo) && !/^BR-P\d+$/.test(x.marca));
+    const apEg = (await _dbAll('SELECT id, fecha, concepto, cantidad, tipo FROM corte_egresos WHERE numero_id=? AND COALESCE(anulado,0)=0 AND date(fecha) BETWEEN date(?) AND date(?) ORDER BY fecha', [numero_id, desde, hasta]))
+      .map(e => ({ ...e, cantidad: nz(e.cantidad) }));
+    const apPag = (await _dbAll("SELECT id, fecha, colaborador_id, colaborador_nombre colaborador, cantidad, metodo FROM corte_pagos WHERE numero_id=? AND COALESCE(anulado,0)=0 AND COALESCE(tipo,'Pagado') IN ('Pagado','Comisión') AND date(fecha) BETWEEN date(?) AND date(?) ORDER BY fecha", [numero_id, desde, hasta]))
+      .map(p => ({ ...p, cantidad: nz(p.cantidad) }));
+    function emparejar(exArr, apArr, misma) {
+      const us = new Set(), par = new Set();
+      for (const mismoDia of [true, false]) exArr.forEach((x, i) => {
+        if (par.has(i)) return;
+        const a = apArr.find(c => !us.has(c.id) && Math.abs(c.cantidad - x.cantidad) < 0.01 && misma(c, x) && (!mismoDia || String(c.fecha).slice(0, 10) === x.fecha.slice(0, 10)));
+        if (a) { us.add(a.id); par.add(i); }
+      });
+      const suma = arr => Math.round(arr.reduce((s, x) => s + x.cantidad, 0) * 100) / 100;
+      return { app_n: apArr.length, app_total: suma(apArr), excel_n: exArr.length, excel_total: suma(exArr), coinciden: par.size,
+        solo_app: apArr.filter(a => !us.has(a.id)), solo_excel: exArr.filter((x, i) => !par.has(i)).map(({ marca, ...r }) => r) };
+    }
+    const gastos = emparejar(exEg, apEg, () => true);
+    const pagosCmp = emparejar(exPag, apPag, mismaPersona);
+
+    res.json({ ok: true, desde, hasta, hoja: sheetId === (cfg && cfg.sheet_id) ? 'corte' : 'lectura', gastos, pagos: pagosCmp,
       totales: { app: tot(app_), excel: tot(excel) }, por_colaborador: Object.values(porCol),
       coinciden: coinciden.length, diferencias: diferencias.map(d => { const { par, ...x } = d.excel; return { tipo: d.tipo, app: d.app, excel: x }; }), solo_app: app_.filter(a => !usados.has(a.id)), solo_excel: excel.filter(x => !x.par).map(x => { const { par, ...r } = x; return r; }) });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }

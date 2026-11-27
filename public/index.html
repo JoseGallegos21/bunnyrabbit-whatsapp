@@ -744,7 +744,15 @@ body{background:#111b21;height:100vh;height:100dvh;display:flex;align-items:cent
               <div class="cx-card"><div class="cx-h">Efectivo y tarjeta por día</div><div class="cx-wrap" id="cxsDias"></div></div>
               <div class="cx-card"><div class="cx-h">Pagos a colaboradores</div><div id="cxsPagos"></div></div>
             </div>
-            <div class="cx-card"><div class="cx-h">Servicios del periodo</div><div class="cx-wrap" id="cxsServicios"></div></div>
+            <div class="cx-card"><div class="cx-h">Servicios del periodo</div>
+              <div class="cx-filtros" id="cxsFiltros" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
+                <select class="cx-in" id="cxsFCol" onchange="cxsRenderServicios()" aria-label="Filtrar por colaborador" style="flex:1 1 170px"><option value="">Todas las colaboradoras</option></select>
+                <select class="cx-in" id="cxsFSer" onchange="cxsRenderServicios()" aria-label="Filtrar por servicio" style="flex:1 1 170px"><option value="">Todos los servicios</option></select>
+                <input class="cx-in" id="cxsFTxt" type="search" placeholder="Buscar nombre, servicio o clienta" oninput="cxsRenderServicios()" style="flex:2 1 200px">
+                <button class="cx-mini" id="cxsFLimpiar" onclick="cxsLimpiarFiltros()" style="display:none">✕ Quitar filtros</button>
+                <span id="cxsFCuenta" style="font-size:12px;color:#667781"></span>
+              </div>
+              <div class="cx-wrap" id="cxsServicios"></div></div>
             <div class="cx-row2">
               <div class="cx-card"><div class="cx-h">Material utilizado</div><div id="cxsMaterial"></div></div>
               <div class="cx-card"><div class="cx-h">Gastos del periodo</div><div id="cxsGastos"></div></div>
@@ -1720,12 +1728,7 @@ function cxsCargar(){
     document.getElementById('cxsPagos').innerHTML = pg.length ?
       pg.map(function(p){ return '<div class="cx-linea"><span>'+cxEsc((p.fecha||'').slice(5,10))+' · <b>'+cxEsc(String(p.colaborador_nombre||'').split(/\s+/)[0])+'</b> <span style="color:#8696a0;font-size:11px">· '+cxEsc(p.tipo||'')+' · '+cxEsc(p.metodo||'')+'</span></span><span>'+cxMoney(p.cantidad)+' <button onclick="cxsBorrarPago('+p.id+')" title="Borrar" style="border:none;background:none;color:#c62828;cursor:pointer;font-size:14px">✕</button></span></div>'; }).join('')+
       cxLin('Total pagado',t.pagado,true)+(t.comision_extra>0.009?'<div style="font-size:11px;color:#8696a0;margin-top:6px">Los movimientos tipo “Comisión” no son dinero entregado: se suman a las comisiones del colaborador (como en el Excel).</div>':'') : '<p style="color:#999;font-size:13px;margin:0">Aún no hay pagos registrados. Usa “Pagar” en la nómina.</p>';
-    var sv=d.servicios;
-    document.getElementById('cxsServicios').innerHTML = sv.length ?
-      '<table class="cx-tabla"><thead><tr><th>Fecha</th><th>Colaborador</th><th>Servicio</th><th class="n">Costo</th><th class="n">Efectivo</th><th class="n">Tarjeta</th><th class="n">Anticipo</th><th class="n">Transfer</th><th>Clienta</th><th class="n">Comisión</th></tr></thead><tbody>'+
-      sv.map(function(s){ return '<tr><td>'+cxEsc((s.fecha||'').slice(5,16).replace(' ',' · '))+'</td><td>'+cxEsc(cxPrim(s.tecnica_nombre))+'</td><td>'+cxEsc(s.servicio||s.tipo_servicio||'')+'</td><td class="n">'+cxMoney(s.precio)+'</td><td class="n">'+cxCero(s.pago_efectivo)+'</td><td class="n">'+cxCero(s.pago_tarjeta)+'</td><td class="n">'+cxCero(s.pago_anticipo)+'</td><td class="n">'+cxCero(s.pago_transfer)+'</td><td>'+cxEsc(s.cliente||'—')+'</td><td class="n">'+cxMoney(s.comision)+'</td></tr>'; }).join('')+
-      '<tr><td colspan="3"><b>Total</b></td><td class="n"><b>'+cxMoney(t.total_semana)+'</b></td><td class="n"><b>'+cxMoney(t.efectivo)+'</b></td><td class="n"><b>'+cxMoney(t.tarjeta)+'</b></td><td class="n"><b>'+cxMoney(t.anticipos)+'</b></td><td class="n"><b>'+cxMoney(t.transferencias)+'</b></td><td></td><td class="n"><b>'+cxMoney(t.comisiones_servicios!=null?t.comisiones_servicios:t.comisiones)+'</b></td></tr></tbody></table>'
-      : '<p style="color:#999;font-size:13px;margin:0">Sin servicios palomeados en este periodo.</p>';
+    cxsRenderServicios();
     var eg=d.egresos;
     document.getElementById('cxsGastos').innerHTML = eg.length ?
       eg.map(function(e){ return '<div class="cx-linea"><span>'+cxEsc((e.fecha||'').slice(5,10))+' · '+cxEsc(e.concepto||'—')+' <span style="color:#8696a0;font-size:11px">· '+cxEsc(e.tipo||'Efectivo')+'</span></span><span>'+cxMoney(e.cantidad)+'</span></div>'; }).join('')+
@@ -1799,6 +1802,47 @@ function cxsRecalc(i){
   var pen=Math.round((sub-n.pagado)*100)/100;
   document.getElementById('cxsSub'+i).textContent=cxMoney(sub);
   var pe=document.getElementById('cxsPen'+i); pe.textContent=cxMoney(pen); pe.style.color = pen>0.009 ? '#b25e00' : '#2e7d32';
+}
+// Filtro de "Servicios del periodo": por colaboradora, por servicio y búsqueda libre (nombre, servicio o clienta).
+// Los totales de abajo se recalculan con lo filtrado.
+function cxsNorm(x){ return String(x||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').trim(); }
+function cxsLlenarSelect(id, valores, todos){
+  var el=document.getElementById(id); if(!el) return;
+  var actual=el.value;
+  el.innerHTML='<option value="">'+todos+'</option>'+valores.map(function(v){ return '<option value="'+cxEsc(v[0])+'">'+cxEsc(v[1])+'</option>'; }).join('');
+  if(actual && valores.some(function(v){ return v[0]===actual; })) el.value=actual;
+}
+function cxsLimpiarFiltros(){
+  ['cxsFCol','cxsFSer','cxsFTxt'].forEach(function(id){ var el=document.getElementById(id); if(el) el.value=''; });
+  cxsRenderServicios();
+}
+function cxsRenderServicios(){
+  var cont=document.getElementById('cxsServicios'); if(!cont) return;
+  var sv=(cxsData&&cxsData.servicios)||[];
+  var serv=function(s){ return s.servicio||s.tipo_servicio||''; };
+  // opciones de los filtros con lo que hay en el periodo (y cuántos servicios tiene cada una)
+  var cols={}, sers={};
+  sv.forEach(function(s){ var c=s.tecnica_nombre||'—'; cols[c]=(cols[c]||0)+1; var k=cxsNorm(serv(s)); if(k){ sers[k]=sers[k]||[serv(s),0]; sers[k][1]++; } });
+  cxsLlenarSelect('cxsFCol', Object.keys(cols).sort().map(function(c){ return [c, String(c).split(/\s+/).slice(0,2).join(' ')+' ('+cols[c]+')']; }), 'Todas las colaboradoras');
+  cxsLlenarSelect('cxsFSer', Object.keys(sers).sort().map(function(k){ return [k, sers[k][0]+' ('+sers[k][1]+')']; }), 'Todos los servicios');
+  var fc=(document.getElementById('cxsFCol')||{}).value||'', fs=(document.getElementById('cxsFSer')||{}).value||'', ft=cxsNorm((document.getElementById('cxsFTxt')||{}).value);
+  var lista=sv.filter(function(s){
+    if(fc && (s.tecnica_nombre||'—')!==fc) return false;
+    if(fs && cxsNorm(serv(s))!==fs) return false;
+    if(ft && [s.tecnica_nombre,serv(s),s.cliente].map(cxsNorm).join(' | ').indexOf(ft)<0) return false;
+    return true;
+  });
+  var hay=!!(fc||fs||ft);
+  var bl=document.getElementById('cxsFLimpiar'); if(bl) bl.style.display=hay?'':'none';
+  var cu=document.getElementById('cxsFCuenta'); if(cu) cu.textContent=hay?(lista.length+' de '+sv.length+' servicio(s)'):'';
+  var filtros=document.getElementById('cxsFiltros'); if(filtros) filtros.style.display=sv.length?'flex':'none';
+  if(!sv.length){ cont.innerHTML='<p style="color:#999;font-size:13px;margin:0">Sin servicios palomeados en este periodo.</p>'; return; }
+  if(!lista.length){ cont.innerHTML='<p style="color:#999;font-size:13px;margin:0">Ningún servicio coincide con el filtro.</p>'; return; }
+  var tot=function(k){ return Math.round(lista.reduce(function(a,s){ return a+(Number(s[k])||0); },0)*100)/100; };
+  cont.innerHTML=
+    '<table class="cx-tabla"><thead><tr><th>Fecha</th><th>Colaborador</th><th>Servicio</th><th class="n">Costo</th><th class="n">Efectivo</th><th class="n">Tarjeta</th><th class="n">Anticipo</th><th class="n">Transfer</th><th>Clienta</th><th class="n">Comisión</th></tr></thead><tbody>'+
+    lista.map(function(s){ return '<tr><td>'+cxEsc((s.fecha||'').slice(5,16).replace(' ',' · '))+'</td><td>'+cxEsc(cxPrim(s.tecnica_nombre))+'</td><td>'+cxEsc(serv(s))+'</td><td class="n">'+cxMoney(s.precio)+'</td><td class="n">'+cxCero(s.pago_efectivo)+'</td><td class="n">'+cxCero(s.pago_tarjeta)+'</td><td class="n">'+cxCero(s.pago_anticipo)+'</td><td class="n">'+cxCero(s.pago_transfer)+'</td><td>'+cxEsc(s.cliente||'—')+'</td><td class="n">'+cxMoney(s.comision)+'</td></tr>'; }).join('')+
+    '<tr><td colspan="3"><b>'+(hay?'Total filtrado':'Total')+'</b></td><td class="n"><b>'+cxMoney(tot('precio'))+'</b></td><td class="n"><b>'+cxMoney(tot('pago_efectivo'))+'</b></td><td class="n"><b>'+cxMoney(tot('pago_tarjeta'))+'</b></td><td class="n"><b>'+cxMoney(tot('pago_anticipo'))+'</b></td><td class="n"><b>'+cxMoney(tot('pago_transfer'))+'</b></td><td></td><td class="n"><b>'+cxMoney(tot('comision'))+'</b></td></tr></tbody></table>';
 }
 function cxsGuardarAjuste(i){
   var n=cxsData.nomina[i];

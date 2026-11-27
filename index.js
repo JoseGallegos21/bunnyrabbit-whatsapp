@@ -328,6 +328,9 @@ function seedCorteDefaults() {
 function _normServicio(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim(); }
 // Tasa de comision: primero una regla para ese servicio en especifico ("servicio:pomada"),
 // si no, la del tipo de servicio; prefiere la de la sucursal sobre la global.
+// Comision de un servicio: precio x tasa redondeado a centavos (el Excel guarda cada comision ya redondeada,
+// p. ej. 1565 x 25.5% = 399.075 -> 399.08). El 1e-9 evita que 399.0749999 por punto flotante baje a 399.07.
+function comisionServicio(precio, tasa) { return Math.round((nz(precio) * nz(tasa) + 1e-9) * 100) / 100; }
 function tasaComision(tipoServicio, sucursal, servicio) {
   const claveServ = servicio ? 'servicio:' + _normServicio(servicio) : '';
   return new Promise(resolve => {
@@ -2220,7 +2223,7 @@ app.post('/api/servicios', auth, requireRole('tecnica', 'recepcionista', 'admin'
     if (nz(b.precio) <= 0) return res.status(400).json({ error: 'Pon el precio cobrado' });
     const precio = nz(b.precio);
     const tasa = await tasaComision(b.tipo_servicio, sucursal, b.servicio);
-    const comision = Math.round(precio * tasa * 10000) / 10000;   // sin redondear a centavos por fila: los totales se redondean al sumar (como el Excel)
+    const comision = comisionServicio(precio, tasa);   // redondeada a centavos por servicio, como la columna Comisiones del Excel
     const campos = {
       sucursal, numero_id, tecnica_id, tecnica_nombre,
       cliente: b.cliente || null, contacto_id: b.contacto_id || null, telefono: b.telefono || null,
@@ -2441,7 +2444,11 @@ app.get('/api/corte/semana', auth, requireRole('recepcionista', 'admin', 'superv
     const rango = [numero_id, desde, hasta];
     const servicios = await q('SELECT * FROM servicios WHERE anulado=0 AND numero_id=? AND date(fecha) BETWEEN date(?) AND date(?) ORDER BY fecha', rango);
     const egresos = await q('SELECT * FROM corte_egresos WHERE numero_id=? AND COALESCE(anulado,0)=0 AND date(fecha) BETWEEN date(?) AND date(?) ORDER BY fecha', rango);
-    const pagos = await q("SELECT * FROM corte_pagos WHERE numero_id=? AND COALESCE(anulado,0)=0 AND COALESCE(tipo,'Pagado') IN ('Pagado','Comisión') AND date(fecha) BETWEEN date(?) AND date(?) ORDER BY fecha", rango)   // como el Excel: 'Pagado' y 'Comisión' son dinero entregado; 'Sueldo'/'Bono' son conceptos;
+    // Como el Excel (pestaña Cortes): en "Comisiones Externas" solo 'Pagado' es dinero entregado; 'Comisión' es una
+    // comisión extra que se SUMA a las comisiones del colaborador (columna Comisiones = servicios + 'Comisión').
+    const movs = await q("SELECT * FROM corte_pagos WHERE numero_id=? AND COALESCE(anulado,0)=0 AND COALESCE(tipo,'Pagado') IN ('Pagado','Comisión') AND date(fecha) BETWEEN date(?) AND date(?) ORDER BY fecha", rango);
+    const pagos = movs.filter(p => (p.tipo || 'Pagado') === 'Pagado');
+    const comisionesExtra = movs.filter(p => p.tipo === 'Comisión');
     const fijos = (await g('SELECT * FROM corte_fijos WHERE numero_id=? AND periodo_inicio=? AND periodo_fin=?', rango)) || { materia_prima: 0, impulso: 0, renta: 0, corporativo: 0 };
     const tbRaw = parseFloat(await configGet('corte_tasa_banco'));
     const tasa_banco = isNaN(tbRaw) ? 0.025 : tbRaw;
@@ -2456,7 +2463,7 @@ app.get('/api/corte/semana', auth, requireRole('recepcionista', 'admin', 'superv
       af_transfer: sum(servicios, s => s.af_transfer),
       propina_tarjeta: sum(servicios, s => s.propina_tarjeta),
       propina_transfer: sum(servicios, s => s.propina_transfer),
-      comisiones: sum(servicios, s => s.comision),
+      comisiones_servicios: sum(servicios, s => s.comision),
       gastos: sum(egresos, e => e.cantidad),
       gastos_efectivo: sum(egresos.filter(e => (e.tipo || 'Efectivo') === 'Efectivo'), e => e.cantidad)
     };
@@ -2481,10 +2488,12 @@ app.get('/api/corte/semana', auth, requireRole('recepcionista', 'admin', 'superv
     const nomina = [...cols.values()].map(u => {
       const sv = u.sin_usuario ? servicios.filter(s => !s.tecnica_id && s.tecnica_nombre === u.nombre) : servicios.filter(s => s.tecnica_id === u.id);
       const aj = ajMap.get(u.id);
+      const deEsta = p => u.sin_usuario ? (!p.colaborador_id && String(p.colaborador_nombre || '').trim().toLowerCase() === String(u.nombre).trim().toLowerCase()) : p.colaborador_id === u.id;
+      const comExtra = sum(comisionesExtra.filter(deEsta), p => p.cantidad);
       const bonoAuto = 0;   // el bono se captura a mano (decision del usuario); bono_sucursal solo se muestra como sugerencia
       const n = {
         colaborador_id: u.id, nombre: u.nombre, rol: u.rol, servicios: sv.length, vendido: sum(sv, s => s.precio),
-        comisiones: sum(sv, s => s.comision),
+        comisiones: r2(sum(sv, s => s.comision) + comExtra), comisiones_servicios: sum(sv, s => s.comision), comision_extra: comExtra,
         propinas_servicios: sum(sv, s => nz(s.propina_tarjeta) + nz(s.propina_transfer)),
         sueldo: aj ? nz(aj.sueldo) : nz(u.sueldo_base),
         retardos: aj ? nz(aj.retardos) : 0, multas: aj ? nz(aj.multas) : 0,
@@ -2496,20 +2505,24 @@ app.get('/api/corte/semana', auth, requireRole('recepcionista', 'admin', 'superv
       n.propinas = r2(n.propinas_servicios + n.propinas_extra);
       n.subtotal = r2(n.comisiones + n.sueldo + n.propinas + n.bono_semanal + n.bono_mensual - n.retardos - n.multas - n.pre_pago);
       n.sin_usuario = !!u.sin_usuario;
-      n.pagado = sum(pagos.filter(p => u.sin_usuario ? (!p.colaborador_id && String(p.colaborador_nombre || '').trim().toLowerCase() === String(u.nombre).trim().toLowerCase()) : p.colaborador_id === u.id), p => p.cantidad);
+      n.pagado = sum(pagos.filter(deEsta), p => p.cantidad);
       n.pendiente = r2(n.subtotal - n.pagado);
       return n;
     }).sort((a, b) => (b.subtotal - a.subtotal) || String(a.nombre).localeCompare(String(b.nombre)));
 
+    t.comision_extra = sum(comisionesExtra, p => p.cantidad);
+    t.comisiones = r2(t.comisiones_servicios + t.comision_extra);   // "Total Comisiones" del Excel: servicios + 'Comisión' de Comisiones Externas
     t.sueldos = sum(nomina, n => n.sueldo);
     t.bonos = sum(nomina, n => n.bono_semanal + n.bono_mensual);
     t.total_nomina = sum(nomina, n => n.subtotal);
     t.pagado = sum(nomina, n => n.pagado);
     t.pendiente = r2(t.total_nomina - t.pagado);
     t.fijos = r2(nz(fijos.materia_prima) + nz(fijos.impulso) + nz(fijos.renta) + nz(fijos.corporativo));
-    t.comision_banco = r2((t.tarjeta + t.af_tarjeta + t.propina_tarjeta) * tasa_banco);   // igual que el Excel: todo lo cobrado con tarjeta (servicios + anticipos a futuro + propinas)
+    const bancoExacto = (t.tarjeta + t.af_tarjeta + t.propina_tarjeta) * tasa_banco;
+    t.comision_banco = r2(bancoExacto);   // igual que el Excel: todo lo cobrado con tarjeta (servicios + anticipos a futuro + propinas)
     t.propinas_nomina = sum(nomina, n => n.propinas);   // se le pagan a la tecnica: el Excel las resta de la utilidad
-    t.utilidad = r2(t.total_semana - t.comisiones - t.sueldos - t.bonos - t.propinas_nomina - t.gastos - t.fijos - t.comision_banco);
+    // como el Excel: la comision bancaria entra sin redondear y solo se redondea el resultado
+    t.utilidad = r2(t.total_semana - t.comisiones - t.sueldos - t.bonos - t.propinas_nomina - t.gastos - t.fijos - bancoExacto);
     t.pagos_efectivo = sum(pagos.filter(p => (p.metodo || 'Efectivo') === 'Efectivo'), p => p.cantidad);
     t.sobrante_efectivo = r2(t.efectivo - t.gastos_efectivo - t.pagos_efectivo);
 
@@ -2521,7 +2534,7 @@ app.get('/api/corte/semana', auth, requireRole('recepcionista', 'admin', 'superv
       const sd = servicios.filter(s => String(s.fecha).slice(0, 10) === f);
       por_dia.push({ fecha: f, dia: DIAS_ES[d.getUTCDay()], efectivo: sum(sd, s => s.pago_efectivo), tarjeta: sum(sd, s => s.pago_tarjeta), transferencias: sum(sd, s => s.pago_transfer), vendido: sum(sd, s => s.precio) });
     }
-    res.json({ ok: true, desde, hasta, numero_id, sucursal, grupo, bono_sucursal, tasa_banco, totales: t, fijos, nomina, por_dia, servicios, egresos, pagos, material: resumenMaterial(servicios) });
+    res.json({ ok: true, desde, hasta, numero_id, sucursal, grupo, bono_sucursal, tasa_banco, totales: t, fijos, nomina, por_dia, servicios, egresos, pagos: movs, material: resumenMaterial(servicios) });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 
@@ -3729,7 +3742,7 @@ async function procesarVinoCapi(asis, rol) {
 async function upsertServicioPalomeo(eventId, b, req, ctx) {
   const tasa = await tasaComision(b.tipo_servicio, ctx.sucursal, b.servicio || ctx.servicio);
   const precio = nz(b.precio);
-  const comision = Math.round(precio * tasa * 10000) / 10000;
+  const comision = comisionServicio(precio, tasa);
   const numero_id = req.user.numero_id || null;
   const tecnicaNombre = req.user.rol === 'tecnica' ? req.user.nombre : (b.tecnica_nombre || null);
   const cliente = ctx.cliente || b.cliente || null;

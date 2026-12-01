@@ -273,7 +273,8 @@ db.serialize(() => {
   ensureColumns('servicios', colsSync);
   ensureColumns('corte_egresos', [['anulado', 'INTEGER DEFAULT 0'], ...colsSync]);
   ensureColumns('corte_pagos', [['anulado', 'INTEGER DEFAULT 0'], ...colsSync]);
-  ensureColumns('usuarios', [['nombre_corte', 'TEXT']]);   // nombre del colaborador tal como aparece en el Excel del corte
+  ensureColumns('usuarios', [['nombre_corte', 'TEXT']]);
+  ensureColumns('corte_ajustes', [['bono_auto', 'INTEGER DEFAULT 0']]);   // 1 = el bono semanal sigue la tabla de bonos (no se fijo a mano)   // nombre del colaborador tal como aparece en el Excel del corte
   // Que pestañas del Excel escribe la app. Todo apagado: servicios, gastos y pagos se quedan solo en
   // BunnyRabbit y se comparan contra el Excel (que se sigue llenando a mano) al final de la semana.
   // sheet_lectura_id = hoja para comparar (si es NULL se usa sheet_id).
@@ -323,6 +324,8 @@ function seedCorteDefaults() {
   db.run("INSERT OR IGNORE INTO corte_sucursal_grupo (sucursal, grupo) VALUES ('Caralinda San Rafael', 1)");
   // Productos que no pagan comision (como en el Excel: la pomada sale con $0)
   db.run("INSERT INTO corte_tasas (sucursal, tipo_servicio, tasa) SELECT NULL, 'servicio:pomada', 0 WHERE NOT EXISTS (SELECT 1 FROM corte_tasas WHERE tipo_servicio='servicio:pomada')");
+  // Remocion en San Rafael: 50% para la tecnica (pedido 1-dic-2026). Aplica a "Remoción", "Remoción láser", etc.
+  db.run("INSERT OR IGNORE INTO corte_tasas (sucursal, tipo_servicio, tasa) VALUES ('Caralinda San Rafael', 'servicio:remocion', 0.5)");
 }
 
 function _normServicio(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim(); }
@@ -331,13 +334,48 @@ function _normServicio(s) { return String(s || '').toLowerCase().normalize('NFD'
 // Comision de un servicio: precio x tasa redondeado a centavos (el Excel guarda cada comision ya redondeada,
 // p. ej. 1565 x 25.5% = 399.075 -> 399.08). El 1e-9 evita que 399.0749999 por punto flotante baje a 399.07.
 function comisionServicio(precio, tasa) { return Math.round((nz(precio) * nz(tasa) + 1e-9) * 100) / 100; }
+// Una regla "servicio:remocion" tambien aplica a los servicios que EMPIEZAN asi ("Remoción láser", "Remoción de ceja").
 function tasaComision(tipoServicio, sucursal, servicio) {
-  const claveServ = servicio ? 'servicio:' + _normServicio(servicio) : '';
+  const ns = servicio ? _normServicio(servicio) : '';
   return new Promise(resolve => {
-    db.get(`SELECT tasa FROM corte_tasas WHERE tipo_servicio IN (?, ?) AND (sucursal=? OR sucursal IS NULL)
-            ORDER BY (tipo_servicio=?) DESC, (sucursal IS NULL) LIMIT 1`,
-      [claveServ, tipoServicio || '', sucursal || null, claveServ], (e, r) => resolve(r ? Number(r.tasa) : 0));
+    db.all('SELECT tipo_servicio, tasa, sucursal FROM corte_tasas WHERE (sucursal=? OR sucursal IS NULL)', [sucursal || null], (e, rows) => {
+      rows = rows || [];
+      const deSuc = (a, b) => (a.sucursal ? 0 : 1) - (b.sucursal ? 0 : 1);
+      const reglaServ = r => String(r.tipo_servicio || '').startsWith('servicio:') ? String(r.tipo_servicio).slice(9) : null;
+      const exacta = rows.filter(r => ns && reglaServ(r) === ns).sort(deSuc);
+      const prefijo = rows.filter(r => { const k = reglaServ(r); return ns && k && ns.startsWith(k + ' '); })
+        .sort((a, b) => (b.tipo_servicio.length - a.tipo_servicio.length) || deSuc(a, b));
+      const tipo = rows.filter(r => r.tipo_servicio === (tipoServicio || '')).sort(deSuc);
+      const r = exacta[0] || prefijo[0] || tipo[0];
+      resolve(r ? Number(r.tasa) : 0);
+    });
   });
+}
+// Nombre normalizado para reconocer a una colaboradora aunque este en otra sucursal o venga del Excel
+// ("Belem Ramírez A" = "belem ramirez a").
+function _normNombre(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim(); }
+// Bono semanal de la sucursal segun su venta (pestaña "Bonos" del Excel: grupo de la sucursal + rango de venta).
+async function bonoDeSucursal(sucursal, venta) {
+  const g1 = (sql, p) => new Promise(r => db.get(sql, p, (e, x) => r(x || null)));
+  const gr = await g1('SELECT grupo FROM corte_sucursal_grupo WHERE sucursal=?', [sucursal]);
+  const grupo = gr ? gr.grupo : 1;
+  const br = await g1('SELECT bono FROM corte_bonos WHERE grupo=? AND venta_min<=? ORDER BY venta_min DESC LIMIT 1', [grupo, venta]);
+  return { grupo, bono: br ? nz(br.bono) : 0 };
+}
+// Efectivo que queda en caja en el periodo: efectivo cobrado - gastos en efectivo - pagos en efectivo.
+async function efectivoEnCaja(numero_id, desde, hasta) {
+  const g1 = (sql, p) => new Promise(r => db.get(sql, p, (e, x) => r(x || {})));
+  const a = await g1('SELECT COALESCE(SUM(pago_efectivo),0) v FROM servicios WHERE anulado=0 AND numero_id=? AND date(fecha) BETWEEN date(?) AND date(?)', [numero_id, desde, hasta]);
+  const b = await g1("SELECT COALESCE(SUM(cantidad),0) v FROM corte_egresos WHERE numero_id=? AND COALESCE(anulado,0)=0 AND COALESCE(tipo,'Efectivo')='Efectivo' AND date(fecha) BETWEEN date(?) AND date(?)", [numero_id, desde, hasta]);
+  const c = await g1("SELECT COALESCE(SUM(cantidad),0) v FROM corte_pagos WHERE numero_id=? AND COALESCE(anulado,0)=0 AND COALESCE(tipo,'Pagado')='Pagado' AND COALESCE(metodo,'Efectivo')='Efectivo' AND date(fecha) BETWEEN date(?) AND date(?)", [numero_id, desde, hasta]);
+  return Math.round((nz(a.v) - nz(b.v) - nz(c.v)) * 100) / 100;
+}
+// Lunes a domingo de la semana de una fecha (AAAA-MM-DD)
+function semanaDe(fecha) {
+  const d = new Date(String(fecha).slice(0, 10) + 'T12:00:00Z');
+  const l = new Date(d); l.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+  const dom = new Date(l); dom.setUTCDate(l.getUTCDate() + 6);
+  return { desde: l.toISOString().slice(0, 10), hasta: dom.toISOString().slice(0, 10) };
 }
 
 // ==================== COSTOS DE META ====================
@@ -2289,14 +2327,30 @@ app.get('/api/corte/mi-corte', auth, requireRole('tecnica', 'recepcionista', 'ad
     const vendido = servicios.reduce((a, s) => a + nz(s.precio), 0);
     const comisiones = servicios.reduce((a, s) => a + nz(s.comision), 0);
     const propinas = servicios.reduce((a, s) => a + nz(s.propina_tarjeta) + nz(s.propina_transfer), 0);
-    const u = await new Promise(r => db.get('SELECT nombre, sueldo_base, tipo_pago FROM usuarios WHERE id=?', [tid], (e, x) => r(x || {})));
-    const sueldo = nz(u.sueldo_base);
-    const aj = await new Promise(r => db.get('SELECT * FROM corte_ajustes WHERE colaborador_id=? AND periodo_inicio=? AND periodo_fin=?', [tid, desde || '', hasta || ''], (e, x) => r(x || {})));
-    const bono_semanal = nz(aj.bono_semanal), bono_mensual = nz(aj.bono_mensual);
-    const retardos = nz(aj.retardos), multas = nz(aj.multas), pre_pago = nz(aj.pre_pago), propinasAj = nz(aj.propinas);
+    const u = await new Promise(r => db.get('SELECT nombre, nombre_corte, sueldo_base, tipo_pago, rol, numero_id, sucursal FROM usuarios WHERE id=?', [tid], (e, x) => r(x || {})));
+    const aj = await new Promise(r => db.get('SELECT * FROM corte_ajustes WHERE colaborador_id=? AND periodo_inicio=? AND periodo_fin=?', [tid, desde || '', hasta || ''], (e, x) => r(x || null)));
+    const sueldo = aj ? nz(aj.sueldo) : nz(u.sueldo_base);
+    // Comisiones externas (tipo Comisión) que le registraron en CUALQUIER sucursal, por id o por su nombre
+    const nombres = [u.nombre, u.nombre_corte].map(_normNombre).filter(Boolean);
+    const wp = ["COALESCE(anulado,0)=0", "tipo='Comisión'"]; const pp = [];
+    if (desde) { wp.push('date(fecha)>=date(?)'); pp.push(desde); }
+    if (hasta) { wp.push('date(fecha)<=date(?)'); pp.push(hasta); }
+    const extras = (await new Promise(r => db.all(`SELECT * FROM corte_pagos WHERE ${wp.join(' AND ')} ORDER BY fecha`, pp, (e, x) => r(x || []))))
+      .filter(p => p.colaborador_id ? p.colaborador_id === Number(tid) : nombres.includes(_normNombre(p.colaborador_nombre)));
+    const comision_extra = Math.round(extras.reduce((a, p) => a + nz(p.cantidad), 0) * 100) / 100;
+    // bono semanal: el de la tabla (recepcionista) salvo que se haya fijado a mano en Ajustar
+    let bonoTabla = 0;
+    if (u.rol === 'recepcionista' && desde && hasta && (u.numero_id || u.sucursal)) {
+      const tot = await new Promise(r => db.get('SELECT COALESCE(SUM(precio),0) v FROM servicios WHERE anulado=0 AND numero_id=? AND date(fecha) BETWEEN date(?) AND date(?)', [u.numero_id, desde, hasta], (e, x) => r(x || {})));
+      bonoTabla = (await bonoDeSucursal(u.sucursal, nz(tot.v))).bono;
+    }
+    const bono_semanal = (!aj || aj.bono_auto) ? bonoTabla : nz(aj.bono_semanal), bono_mensual = aj ? nz(aj.bono_mensual) : 0;
+    const retardos = aj ? nz(aj.retardos) : 0, multas = aj ? nz(aj.multas) : 0, pre_pago = aj ? nz(aj.pre_pago) : 0, propinasAj = aj ? nz(aj.propinas) : 0;
     const totalPropinas = propinas + propinasAj;
-    const subtotal = comisiones + sueldo + totalPropinas + bono_semanal + bono_mensual - retardos - multas - pre_pago;
-    res.json({ ok: true, colaborador: u.nombre, desde, hasta, num_servicios: servicios.length, vendido, comisiones, propinas: totalPropinas, sueldo, bono_semanal, bono_mensual, retardos, multas, pre_pago, subtotal, servicios });
+    const comisionesTot = comisiones + comision_extra;
+    const subtotal = comisionesTot + sueldo + totalPropinas + bono_semanal + bono_mensual - retardos - multas - pre_pago;
+    res.json({ ok: true, colaborador: u.nombre, desde, hasta, num_servicios: servicios.length, vendido, comisiones: comisionesTot, comisiones_servicios: comisiones, comision_extra,
+      comisiones_externas: extras.map(p => ({ fecha: p.fecha, sucursal: p.sucursal, cantidad: p.cantidad })), propinas: totalPropinas, sueldo, bono_semanal, bono_mensual, retardos, multas, pre_pago, subtotal, servicios });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 
@@ -2468,29 +2522,54 @@ app.get('/api/corte/semana', auth, requireRole('recepcionista', 'admin', 'superv
       gastos_efectivo: sum(egresos.filter(e => (e.tipo || 'Efectivo') === 'Efectivo'), e => e.cantidad)
     };
 
-    // Bono de la sucursal segun la venta del periodo (tabla de bonos por grupo). Va a la(s) recepcionista(s).
-    const gr = await g('SELECT grupo FROM corte_sucursal_grupo WHERE sucursal=?', [sucursal]);
-    const grupo = gr ? gr.grupo : 1;
-    const br = await g('SELECT bono FROM corte_bonos WHERE grupo=? AND venta_min<=? ORDER BY venta_min DESC LIMIT 1', [grupo, t.total_semana]);
-    const bono_sucursal = br ? nz(br.bono) : 0;
+    // Bono de la sucursal segun la venta del periodo (pestaña "Bonos" del Excel). Se le suma SOLO a la(s) recepcionista(s)
+    // de la sucursal, como la fila "Bono Semanal" de Comisiones Externas. Si alguien lo fija a mano en "Ajustar", manda eso.
+    const { grupo, bono: bono_sucursal } = await bonoDeSucursal(sucursal, t.total_semana);
 
     // Colaboradores: usuarios de la sucursal (tecnicas y recepcionistas) + quien tenga servicios en el periodo
-    const usuarios = await q("SELECT id, nombre, rol, sueldo_base FROM usuarios WHERE (numero_id=? OR sucursal=?) AND rol IN ('tecnica','recepcionista')", [numero_id, sucursal]);
+    // + quien tenga comisiones externas / pagos aqui aunque sea de OTRA sucursal (se reconoce por nombre).
+    const usuarios = await q("SELECT id, nombre, nombre_corte, rol, sueldo_base, sucursal FROM usuarios WHERE (numero_id=? OR sucursal=?) AND rol IN ('tecnica','recepcionista')", [numero_id, sucursal]);
     const cols = new Map(usuarios.map(u => [u.id, u]));
+    const porNombre = new Map();   // nombre normalizado -> clave en cols
+    const indexar = (k, u) => [u.nombre, u.nombre_corte].forEach(x => { const nn = _normNombre(x); if (nn && !porNombre.has(nn)) porNombre.set(nn, k); });
+    cols.forEach((u, k) => indexar(k, u));
     servicios.forEach(s => {
-      if (s.tecnica_id && !cols.has(s.tecnica_id)) cols.set(s.tecnica_id, { id: s.tecnica_id, nombre: s.tecnica_nombre, rol: 'tecnica', sueldo_base: 0 });
+      if (s.tecnica_id && !cols.has(s.tecnica_id)) { const u = { id: s.tecnica_id, nombre: s.tecnica_nombre, rol: 'tecnica', sueldo_base: 0, de_fuera: true }; cols.set(s.tecnica_id, u); indexar(s.tecnica_id, u); }
       // colaborador sin usuario en la app (p. ej. importado del Excel): se muestra por nombre, solo lectura
-      if (!s.tecnica_id && s.tecnica_nombre && !cols.has('n:' + s.tecnica_nombre)) cols.set('n:' + s.tecnica_nombre, { id: null, nombre: s.tecnica_nombre, rol: 'tecnica', sueldo_base: 0, sin_usuario: true });
+      const nn = _normNombre(s.tecnica_nombre);
+      if (!s.tecnica_id && nn && !cols.has('n:' + nn)) { const u = { id: null, nombre: String(s.tecnica_nombre).trim(), rol: 'tecnica', sueldo_base: 0, sin_usuario: true, nn }; cols.set('n:' + nn, u); if (!porNombre.has(nn)) porNombre.set(nn, 'n:' + nn); }
     });
-    const ajustes = await q('SELECT * FROM corte_ajustes WHERE periodo_inicio=? AND periodo_fin=?', [desde, hasta]);
+    // Dueña de cada movimiento: por id; si no trae id (Excel / nombre libre), por nombre en esta sucursal y luego en TODAS.
+    const todos = await q("SELECT id, nombre, nombre_corte, rol, sucursal FROM usuarios WHERE rol IN ('tecnica','recepcionista','supervisor')", []);
+    const dueno = new Map();
+    for (const p of movs) {
+      let k = null;
+      if (p.colaborador_id) {
+        if (cols.has(p.colaborador_id)) k = p.colaborador_id;
+        else { const u = todos.find(x => x.id === p.colaborador_id); if (u) { k = u.id; cols.set(k, { id: u.id, nombre: u.nombre, nombre_corte: u.nombre_corte, rol: u.rol, sueldo_base: 0, otra_sucursal: u.sucursal || 'otra sucursal' }); indexar(k, cols.get(k)); } }
+      }
+      if (k === null) {
+        const nn = _normNombre(p.colaborador_nombre);
+        if (porNombre.has(nn)) k = porNombre.get(nn);
+        else {
+          const u = todos.find(x => _normNombre(x.nombre) === nn || (x.nombre_corte && _normNombre(x.nombre_corte) === nn));
+          if (u) { k = cols.has(u.id) ? u.id : (cols.set(u.id, { id: u.id, nombre: u.nombre, nombre_corte: u.nombre_corte, rol: u.rol, sueldo_base: 0, otra_sucursal: u.sucursal || 'otra sucursal' }), indexar(u.id, cols.get(u.id)), u.id); }
+          else if (nn) { k = 'n:' + nn; if (!cols.has(k)) cols.set(k, { id: null, nombre: String(p.colaborador_nombre).trim(), rol: 'tecnica', sueldo_base: 0, sin_usuario: true, nn }); porNombre.set(nn, k); }
+        }
+      }
+      dueno.set(p.id, k);
+    }
+    // ajustes de ESTA sucursal (una colaboradora de otra sucursal no arrastra aqui su sueldo ni sus ajustes de alla)
+    const ajustes = await q('SELECT * FROM corte_ajustes WHERE periodo_inicio=? AND periodo_fin=? AND (sucursal=? OR sucursal IS NULL)', [desde, hasta, sucursal]);
     const ajMap = new Map(ajustes.map(a => [a.colaborador_id, a]));
 
-    const nomina = [...cols.values()].map(u => {
-      const sv = u.sin_usuario ? servicios.filter(s => !s.tecnica_id && s.tecnica_nombre === u.nombre) : servicios.filter(s => s.tecnica_id === u.id);
-      const aj = ajMap.get(u.id);
-      const deEsta = p => u.sin_usuario ? (!p.colaborador_id && String(p.colaborador_nombre || '').trim().toLowerCase() === String(u.nombre).trim().toLowerCase()) : p.colaborador_id === u.id;
+    const nomina = [...cols.entries()].map(([clave, u]) => {
+      const sv = u.sin_usuario ? servicios.filter(s => !s.tecnica_id && _normNombre(s.tecnica_nombre) === u.nn) : servicios.filter(s => s.tecnica_id === u.id);
+      const aj = u.sin_usuario || u.otra_sucursal ? null : ajMap.get(u.id);
+      const deEsta = p => dueno.get(p.id) === clave;
       const comExtra = sum(comisionesExtra.filter(deEsta), p => p.cantidad);
-      const bonoAuto = 0;   // el bono se captura a mano (decision del usuario); bono_sucursal solo se muestra como sugerencia
+      const bonoAuto = (u.rol === 'recepcionista' && !u.otra_sucursal && !u.sin_usuario && !u.de_fuera) ? bono_sucursal : 0;
+      const bonoSigueTabla = !aj || !!aj.bono_auto;
       const n = {
         colaborador_id: u.id, nombre: u.nombre, rol: u.rol, servicios: sv.length, vendido: sum(sv, s => s.precio),
         comisiones: r2(sum(sv, s => s.comision) + comExtra), comisiones_servicios: sum(sv, s => s.comision), comision_extra: comExtra,
@@ -2498,17 +2577,19 @@ app.get('/api/corte/semana', auth, requireRole('recepcionista', 'admin', 'superv
         sueldo: aj ? nz(aj.sueldo) : nz(u.sueldo_base),
         retardos: aj ? nz(aj.retardos) : 0, multas: aj ? nz(aj.multas) : 0,
         propinas_extra: aj ? nz(aj.propinas) : 0,
-        bono_semanal: aj ? nz(aj.bono_semanal) : bonoAuto, bono_semanal_auto: bonoAuto,
+        bono_semanal: bonoSigueTabla ? bonoAuto : nz(aj.bono_semanal), bono_semanal_auto: bonoAuto, bono_es_auto: bonoSigueTabla && bonoAuto > 0,
         bono_mensual: aj ? nz(aj.bono_mensual) : 0, pre_pago: aj ? nz(aj.pre_pago) : 0,
         guardado: !!aj, notas: aj ? aj.notas : null
       };
       n.propinas = r2(n.propinas_servicios + n.propinas_extra);
       n.subtotal = r2(n.comisiones + n.sueldo + n.propinas + n.bono_semanal + n.bono_mensual - n.retardos - n.multas - n.pre_pago);
       n.sin_usuario = !!u.sin_usuario;
+      n.otra_sucursal = u.otra_sucursal || null;
       n.pagado = sum(pagos.filter(deEsta), p => p.cantidad);
       n.pendiente = r2(n.subtotal - n.pagado);
       return n;
-    }).sort((a, b) => (b.subtotal - a.subtotal) || String(a.nombre).localeCompare(String(b.nombre)));
+    }).filter(n => !n.otra_sucursal || n.subtotal || n.pagado || n.comision_extra)
+      .sort((a, b) => (b.subtotal - a.subtotal) || String(a.nombre).localeCompare(String(b.nombre)));
 
     t.comision_extra = sum(comisionesExtra, p => p.cantidad);
     t.comisiones = r2(t.comisiones_servicios + t.comision_extra);   // "Total Comisiones" del Excel: servicios + 'Comisión' de Comisiones Externas
@@ -2520,9 +2601,12 @@ app.get('/api/corte/semana', auth, requireRole('recepcionista', 'admin', 'superv
     t.fijos = r2(nz(fijos.materia_prima) + nz(fijos.impulso) + nz(fijos.renta) + nz(fijos.corporativo));
     const bancoExacto = (t.tarjeta + t.af_tarjeta + t.propina_tarjeta) * tasa_banco;
     t.comision_banco = r2(bancoExacto);   // igual que el Excel: todo lo cobrado con tarjeta (servicios + anticipos a futuro + propinas)
-    t.propinas_nomina = sum(nomina, n => n.propinas);   // se le pagan a la tecnica: el Excel las resta de la utilidad
-    // como el Excel: la comision bancaria entra sin redondear y solo se redondea el resultado
-    t.utilidad = r2(t.total_semana - t.comisiones - t.sueldos - t.bonos - t.propinas_nomina - t.gastos - t.fijos - bancoExacto);
+    t.propinas_nomina = sum(nomina, n => n.propinas);
+    // Como el Excel (Utilidad = Total − Sueldos − Gastos − Bonos − Comisiones − Propinas tarjeta − Propinas transfer − fijos − BBVA):
+    // solo se restan las propinas cobradas en los servicios. La "propina extra" de un ajuste entra en la nómina pero NO en la
+    // utilidad (en el Excel la columna Propinas de Comisiones Externas tampoco se resta). La comisión bancaria va sin redondear.
+    t.propinas_servicios = r2(t.propina_tarjeta + t.propina_transfer);
+    t.utilidad = r2(t.total_semana - t.comisiones - t.sueldos - t.bonos - t.propinas_servicios - t.gastos - t.fijos - bancoExacto);
     t.pagos_efectivo = sum(pagos.filter(p => (p.metodo || 'Efectivo') === 'Efectivo'), p => p.cantidad);
     t.sobrante_efectivo = r2(t.efectivo - t.gastos_efectivo - t.pagos_efectivo);
 
@@ -2592,12 +2676,12 @@ app.post('/api/corte/ajustes', auth, requireRole('recepcionista', 'admin', 'supe
     const sube = ['sueldo', 'propinas', 'bono_semanal', 'bono_mensual'].some(k => despues[k] > antes[k] + 0.009) || ['retardos', 'multas', 'pre_pago'].some(k => despues[k] < antes[k] - 0.009);
     if (cambios.length) auditarCorte(req, { sucursal, numero_id, accion: prev ? 'editar' : 'crear', entidad: 'ajuste', entidad_id: u.id, riesgo: sube ? 1 : 0, antes: prev ? antes : null, despues,
       resumen: `Ajustó la nómina de ${_audPrim(u.nombre)} (${b.desde} a ${b.hasta}): ${cambios.join(', ')}` });
-    db.run(`INSERT INTO corte_ajustes (sucursal, colaborador_id, colaborador_nombre, periodo_inicio, periodo_fin, sueldo, retardos, multas, propinas, bono_semanal, bono_mensual, pre_pago, notas)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+    db.run(`INSERT INTO corte_ajustes (sucursal, colaborador_id, colaborador_nombre, periodo_inicio, periodo_fin, sueldo, retardos, multas, propinas, bono_semanal, bono_mensual, pre_pago, notas, bono_auto)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(colaborador_id, periodo_inicio, periodo_fin) DO UPDATE SET sueldo=excluded.sueldo, retardos=excluded.retardos, multas=excluded.multas,
               propinas=excluded.propinas, bono_semanal=excluded.bono_semanal, bono_mensual=excluded.bono_mensual, pre_pago=excluded.pre_pago,
-              notas=excluded.notas, updated_at=CURRENT_TIMESTAMP`,
-      [sucursal, u.id, u.nombre, b.desde, b.hasta, nz(b.sueldo), nz(b.retardos), nz(b.multas), nz(b.propinas), nz(b.bono_semanal), nz(b.bono_mensual), nz(b.pre_pago), b.notas || null],
+              notas=excluded.notas, bono_auto=excluded.bono_auto, updated_at=CURRENT_TIMESTAMP`,
+      [sucursal, u.id, u.nombre, b.desde, b.hasta, nz(b.sueldo), nz(b.retardos), nz(b.multas), nz(b.propinas), nz(b.bono_semanal), nz(b.bono_mensual), nz(b.pre_pago), b.notas || null, b.bono_auto ? 1 : 0],
       e => e ? res.status(500).json({ error: e.message }) : res.json({ ok: true }));
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
@@ -2635,23 +2719,44 @@ app.post('/api/corte/pagos', auth, requireRole('recepcionista', 'admin', 'superv
   try {
     const b = req.body || {};
     const { numero_id, sucursal } = await numeroCorte(req);
+    if (!numero_id) return res.status(400).json({ error: 'Selecciona un número/sucursal' });
+    // "Comisiones Externas" del Excel: 'Pagado' = dinero entregado; 'Comisión' = comisión extra que se suma a la nómina.
+    const tipo = /^comisi/i.test(String(b.tipo || '')) ? 'Comisión' : 'Pagado';
+    const metodo = tipo === 'Pagado' ? (b.metodo === 'Transferencia' ? 'Transferencia' : 'Efectivo') : '—';
+    // La colaboradora puede ser de ESTA o de OTRA sucursal: se reconoce por id o por nombre (nombre en la app o nombre del Excel).
     let u = b.colaborador_id ? await colaboradorDelNumero(b.colaborador_id, numero_id, sucursal) : null;
-    if (!u && !b.colaborador_id && b.colaborador_nombre) {
-      // colaborador sin usuario en la app (p. ej. importado del Excel): se identifica por su nombre en los servicios de este numero
-      const s = await new Promise(r => db.get('SELECT tecnica_nombre nombre FROM servicios WHERE tecnica_id IS NULL AND tecnica_nombre=? AND numero_id=? LIMIT 1', [b.colaborador_nombre, numero_id], (e, x) => r(x)));
-      if (s) u = { id: null, nombre: s.nombre };
+    let otra = null;
+    if (!u && b.colaborador_id) {
+      const x = await new Promise(r => db.get("SELECT id, nombre, sucursal FROM usuarios WHERE id=? AND rol IN ('tecnica','recepcionista','supervisor')", [b.colaborador_id], (e, y) => r(y)));
+      if (x) { u = { id: x.id, nombre: x.nombre }; if (x.sucursal && x.sucursal !== sucursal) otra = x.sucursal; }
     }
-    if (!u) return res.status(403).json({ error: 'Ese colaborador no es de tu sucursal' });
-    if (nz(b.cantidad) <= 0) return res.status(400).json({ error: 'Cantidad inválida' });
+    if (!u && !b.colaborador_id && b.colaborador_nombre) {
+      const nn = _normNombre(b.colaborador_nombre);
+      const us = await new Promise(r => db.all("SELECT id, nombre, nombre_corte, sucursal FROM usuarios WHERE rol IN ('tecnica','recepcionista','supervisor')", [], (e, y) => r(y || [])));
+      const x = us.find(v => _normNombre(v.nombre) === nn || (v.nombre_corte && _normNombre(v.nombre_corte) === nn));
+      if (x) { u = { id: x.id, nombre: x.nombre }; if (x.sucursal && x.sucursal !== sucursal) otra = x.sucursal; }
+      else if (nn.length >= 3) u = { id: null, nombre: String(b.colaborador_nombre).trim().replace(/\s+/g, ' ').slice(0, 80) };   // sin usuario en la app: se lleva por nombre
+    }
+    if (!u) return res.status(400).json({ error: 'Escribe el nombre de la colaboradora' });
+    const cantidad = Math.round(nz(b.cantidad) * 100) / 100;
+    if (cantidad <= 0) return res.status(400).json({ error: 'Cantidad inválida' });
     const fecha = b.fecha ? (String(b.fecha).length === 10 ? b.fecha + ' ' + ahoraMX().slice(11) : b.fecha) : ahoraMX();
+    // Candado: no se puede pagar en efectivo mas de lo que queda en caja en la semana.
+    if (tipo === 'Pagado' && metodo === 'Efectivo') {
+      const okR = /^\d{4}-\d{2}-\d{2}$/.test(b.desde || '') && /^\d{4}-\d{2}-\d{2}$/.test(b.hasta || '') && b.desde <= b.hasta;
+      const per = okR ? { desde: b.desde, hasta: b.hasta } : semanaDe(fecha);
+      const caja = await efectivoEnCaja(numero_id, per.desde, per.hasta);
+      if (cantidad > caja + 0.005) return res.status(400).json({ ok: false, sin_efectivo: true, efectivo_disponible: Math.max(0, caja),
+        error: caja > 0.005 ? `No alcanza el efectivo: en caja quedan ${_audM(caja)} esta semana. Paga esa cantidad o el resto por transferencia.` : 'Ya no hay efectivo en caja esta semana: no puedes pagar en efectivo. Paga por transferencia.' });
+    }
     db.run('INSERT INTO corte_pagos (sucursal, numero_id, fecha, colaborador_id, colaborador_nombre, cantidad, tipo, metodo, notas, creado_por) VALUES (?,?,?,?,?,?,?,?,?,?)',
-      [sucursal, numero_id, fecha, u.id, u.nombre, nz(b.cantidad), 'Pagado', b.metodo || 'Efectivo', b.notas || null, req.user.id],
+      [sucursal, numero_id, fecha, u.id, u.nombre, cantidad, tipo, metodo, (b.notas || (otra ? 'De ' + otra : null)), req.user.id],
       function (e) {
         if (e) return res.status(500).json({ error: e.message });
         res.json({ ok: true, id: this.lastID });
-        auditarCorte(req, { sucursal, numero_id, accion: 'crear', entidad: 'pago', entidad_id: this.lastID, riesgo: 0,
-          despues: { fecha, colaborador: u.nombre, cantidad: nz(b.cantidad), metodo: b.metodo || 'Efectivo' },
-          resumen: `Pagó ${_audM(b.cantidad)} a ${_audPrim(u.nombre)} (${b.metodo || 'Efectivo'})` });
+        auditarCorte(req, { sucursal, numero_id, accion: 'crear', entidad: 'pago', entidad_id: this.lastID, riesgo: tipo === 'Comisión' ? 1 : 0,
+          despues: { fecha, colaborador: u.nombre, cantidad, tipo, metodo, otra_sucursal: otra },
+          resumen: (tipo === 'Comisión' ? `Registró comisión externa de ${_audM(cantidad)} a ` : `Pagó ${_audM(cantidad)} a `) + _audPrim(u.nombre) + (otra ? ` (de ${otra})` : '') + (tipo === 'Pagado' ? ` (${metodo})` : '') });
         programarSyncCorte();
       });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
@@ -2674,6 +2779,8 @@ app.post('/api/corte/pagos/:id/borrar', auth, requireRole('recepcionista', 'admi
 // Colaboradoras de la sucursal (para que la recepcionista capture un servicio a nombre de una tecnica)
 app.get('/api/corte/colaboradores', auth, requireRole('recepcionista', 'admin', 'supervisor'), async (req, res) => {
   const { numero_id, sucursal } = await numeroCorte(req);
+  if (req.query.todas) return db.all("SELECT id, nombre, nombre_corte, rol, sucursal FROM usuarios WHERE rol IN ('tecnica','recepcionista') ORDER BY (sucursal=?) DESC, sucursal, nombre",
+    [sucursal || ''], (e, rows) => e ? res.status(500).json({ error: e.message }) : res.json({ ok: true, sucursal, colaboradores: rows || [] }));
   db.all("SELECT id, nombre, rol FROM usuarios WHERE (numero_id=? OR sucursal=?) AND rol IN ('tecnica','recepcionista') ORDER BY CASE rol WHEN 'tecnica' THEN 0 ELSE 1 END, nombre",
     [numero_id, sucursal], (e, rows) => e ? res.status(500).json({ error: e.message }) : res.json({ ok: true, colaboradores: rows || [] }));
 });

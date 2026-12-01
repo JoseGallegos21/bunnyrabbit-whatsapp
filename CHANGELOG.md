@@ -1,5 +1,19 @@
 # Changelog — BunnyRabbit
 
+## v1.16.0 — Bono de la tabla, utilidad igual al Excel, Remoción 50%, comisiones externas y candado de efectivo (rama `feature/cortes`, 1 dic 2026)
+
+### Nuevo
+- **Bono semanal automático** (pestaña "Bonos" del Excel): tablas `corte_bonos` (grupo, rango de venta, bono) y `corte_sucursal_grupo` (San Rafael = grupo 1; sin registro = grupo 1). `bonoDeSucursal()` da el bono por la venta total de la semana; se suma a cada **recepcionista de la sucursal** (no técnicas, ni externas). `corte_ajustes.bono_auto`: si el ajuste deja el bono igual al de la tabla, sigue a la tabla; si se pone otro monto, manda el de a mano. `/api/corte/semana` devuelve `grupo`, `bono_sucursal` y `bono_es_auto` por renglón; Mi corte de la recepcionista muestra el mismo bono.
+- **Utilidad igual a la pestaña Cortes**: se restan solo las propinas cobradas con tarjeta y transferencia (`propinas_servicios`); ya no se resta la "propina extra" del ajuste (el Excel no la resta).
+- **Remoción al 50% en San Rafael**: regla `servicio:remocion` en `corte_tasas`. `tasaComision()` busca regla exacta por servicio, luego por prefijo ("Remoción láser", "remocion de ceja"…) y luego por tipo; prefiere la de la sucursal sobre la global. "Remoción" agregado a la lista de servicios.
+- **Comisiones externas por nombre, de cualquier sucursal**: Corte → Semana → Pagos → "＋ Comisión externa" (tipo Comisión o Pagado). `GET /api/corte/colaboradores?todas=1` lista técnicas y recepcionistas de todas las sucursales. `POST /api/corte/pagos` resuelve por id (su sucursal u otra) o por nombre normalizado (`nombre` / `nombre_corte`, sin acentos); si no existe, se guarda por nombre. En la nómina salen con la etiqueta "de <sucursal>" (sueldo 0, sin Ajustar) o "sin usuario en la app"; cuentan en la sucursal que las registra y no se duplican en la de origen. Mi corte de la técnica suma `comision_extra` y lista `comisiones_externas`.
+- **Candado de efectivo**: `efectivoEnCaja()` = efectivo cobrado − gastos en efectivo − pagos "Pagado" en efectivo de la semana (lunes–domingo, `semanaDe()`). Un pago en efectivo mayor responde 400 `{sin_efectivo, efectivo_disponible}`. La pantalla de pago muestra el efectivo en caja y cambia sola a Transferencia cuando no hay.
+
+### Validado (lab)
+- Semana 23–29 nov de San Rafael importada del Excel: corte, nómina, pagado, pendiente y utilidad iguales a la pestaña Cortes; 16–22 nov y octubre sin cambios.
+- Pruebas de escritura (candado, bono automático/manual, comisión externa de otra sucursal y sin usuario, Remoción 50%, Latin Brows 25.5%, Pomada 0) sobre respaldo y base restaurada; bitácora íntegra.
+- Manual de usuario actualizado a v1.16 (24 páginas, capturas con nombres de ejemplo).
+
 ## v1.15.0 — Material, captura en recepción, comparación con el Excel y auditoría (rama `feature/cortes`, noviembre 2026)
 
 ### Nuevo

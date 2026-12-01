@@ -201,6 +201,7 @@ Usuarios, sucursales (crear/editar/ver equipo), números de WhatsApp (coexistenc
 | `0 7 * * *` (7:00 am) | Recordatorio del mismo día (citas de la tabla interna). |
 | `30 4 * * *` (4:30 am) | Re-sync diario de contactos de coexistencia (llena nombres desde el teléfono). |
 | `* * * * *` (cada min) | Motor de workflows (avanza inscripciones que ya vencieron). |
+| cada 6 h (y 2 min tras arrancar) | Sync de la hoja CPL (`sincronizarCPL`): marca `compro=1` y **manda cada venta nueva a Meta como Purchase** (`enviarComprasCPLaMeta`, `action_source=physical_store`, valor en MXN, hasta 62 días atrás, `event_id` `cpl_<contacto>_<AAAAMMDD>`; se salta si ya salió un Purchase de ese teléfono a ±4 días por palomeo). Queda en `facebook_capi_logs`. |
 
 ---
 

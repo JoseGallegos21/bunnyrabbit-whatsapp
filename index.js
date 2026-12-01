@@ -2649,9 +2649,71 @@ async function sincronizarCPL(soloSucursal) {
     await run("UPDATE cpl_config SET ultima_sync=CURRENT_TIMESTAMP WHERE sucursal=?", [cfg.sucursal]);
   }
   console.log(`[CPL] sync: ${actualizados} actualizados, ${nuevos} nuevos (de ${filas} compras)` + (errores.length ? ' | errores: ' + errores.join('; ') : ''));
-  return { ok: true, actualizados, nuevos, total: filas, errores };
+  let meta = null;
+  try { meta = await enviarComprasCPLaMeta(); } catch (e) { console.error('[CPL→META] error:', e.message); }
+  return { ok: true, actualizados, nuevos, total: filas, errores, meta };
+}
+
+// Cada venta de la hoja CPL se manda sola a Meta como Purchase (compra en sucursal),
+// sin depender de que la técnica palomee "Vino". Meta acepta compras en sucursal
+// (action_source=physical_store) de hasta 62 días atrás. event_id fijo por contacto y
+// fecha (cpl_<id>_<AAAAMMDD>) para no mandar dos veces la misma venta; también se salta
+// si ya salió un Purchase de ese teléfono (palomeo) a ±4 días de la compra.
+async function enviarComprasCPLaMeta() {
+  const q = (s, p = []) => new Promise(r => db.all(s, p, (e, x) => r(x || [])));
+  const h = v => v ? crypto.createHash('sha256').update(String(v).trim().toLowerCase()).digest('hex') : null;
+  const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-zñ ]/g, '').trim();
+  const nums = await q("SELECT phone_number_id, sucursal, pixel_id, capi_token, capi_version, capi_test_code FROM numeros WHERE capi_activo=1 AND pixel_id IS NOT NULL AND capi_token IS NOT NULL");
+  if (!nums.length) return { enviados: 0 };
+  const compras = await q(`SELECT id, telefono, nombre, numero_id, sucursal, fecha_compra, servicio_compra, monto_compra FROM contactos
+     WHERE compro=1 AND monto_compra > 0 AND fecha_compra >= datetime('now','-62 days')`);
+  const logs = await q("SELECT contacto_telefono tel, event_id, created_at FROM facebook_capi_logs WHERE evento_tipo='Purchase'");
+  const ids = new Set(logs.map(l => l.event_id));
+  const ahora = Math.floor(Date.now() / 1000), limite = ahora - 62 * 86400 + 3600;
+  const porPixel = {};
+  for (const c of compras) {
+    const t = Math.floor(new Date(String(c.fecha_compra).replace(' ', 'T') + '-06:00').getTime() / 1000); // hoja en hora CDMX
+    if (!t || t < limite || t > ahora + 3600) continue;
+    const eventId = 'cpl_' + c.id + '_' + String(c.fecha_compra).slice(0, 10).replace(/-/g, '');
+    if (ids.has(eventId)) continue;
+    const t10 = tel10(c.telefono);
+    if (logs.some(l => tel10(l.tel) === t10 && Math.abs(new Date(String(l.created_at).replace(' ', 'T') + 'Z') / 1000 - t) < 4 * 86400)) continue;
+    const num = nums.find(n => n.phone_number_id === c.numero_id) || nums.find(n => c.sucursal && n.sucursal === c.sucursal);
+    if (!num) continue;
+    const d = String(c.telefono).replace(/\D/g, '');
+    const partes = norm(c.nombre).split(/\s+/).filter(Boolean);
+    const user_data = { ph: [...new Set([d, '52' + t10, '521' + t10])].map(h), country: [h('mx')] };
+    if (partes[0]) user_data.fn = [h(partes[0])];
+    if (partes[1]) user_data.ln = [h(partes[partes.length > 2 ? partes.length - 2 : 1])];
+    (porPixel[num.pixel_id] = porPixel[num.pixel_id] || { num, lista: [] }).lista.push({ c, ev: {
+      event_name: 'Purchase', event_time: t, event_id: eventId, action_source: 'physical_store', user_data,
+      custom_data: { value: Number(c.monto_compra), currency: 'MXN', content_name: c.servicio_compra || undefined, content_type: 'product' } } });
+  }
+  let enviados = 0, errores = 0;
+  for (const { num, lista } of Object.values(porPixel)) {
+    const url = `https://graph.facebook.com/${num.capi_version || 'v21.0'}/${num.pixel_id}/events`;
+    for (let i = 0; i < lista.length; i += 50) {
+      const lote = lista.slice(i, i + 50);
+      const body = { data: lote.map(x => x.ev), access_token: num.capi_token };
+      if (num.capi_test_code) body.test_event_code = num.capi_test_code;
+      try {
+        const r = await require('axios').post(url, body);
+        for (const x of lote) db.run('INSERT INTO facebook_capi_logs (contacto_nombre, contacto_telefono, evento_tipo, etapa, event_id, status_code, respuesta, numero_id) VALUES (?,?,?,?,?,?,?,?)',
+          [x.c.nombre, x.c.telefono, 'Purchase', 'Compra hoja CPL ' + String(x.c.fecha_compra).slice(0, 10), x.ev.event_id, 200, JSON.stringify(r.data), num.phone_number_id]);
+        enviados += lote.length;
+      } catch (e) {
+        const msg = e.response?.data?.error?.message || e.message;
+        db.run('INSERT INTO facebook_capi_logs (contacto_nombre, contacto_telefono, evento_tipo, etapa, event_id, status_code, respuesta, numero_id) VALUES (?,?,?,?,?,?,?,?)',
+          ['(lote de ' + lote.length + ' compras CPL)', null, 'error', 'Compra hoja CPL', null, e.response?.status || 0, msg, num.phone_number_id]);
+        errores += lote.length;
+      }
+    }
+  }
+  console.log(`[CPL→META] ${enviados} compras mandadas a Meta` + (errores ? `, ${errores} con error` : ''));
+  return { enviados, errores };
 }
 setInterval(() => sincronizarCPL().catch(() => {}), 6 * 60 * 60 * 1000);
+setTimeout(() => sincronizarCPL().catch(() => {}), 2 * 60 * 1000); // también al arrancar
 
 // CPL: config (sucursal -> hoja) y sync manual
 app.get('/api/cpl/config', auth, requireRole('admin', 'supervisor'), (req, res) => {

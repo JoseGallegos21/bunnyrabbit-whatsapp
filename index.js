@@ -122,6 +122,9 @@ db.serialize(() => {
     id INTEGER PRIMARY KEY AUTOINCREMENT, grupo INTEGER DEFAULT 1, venta_min REAL, venta_max REAL, bono REAL)`);
   // a que grupo de bonos pertenece cada sucursal.
   db.run(`CREATE TABLE IF NOT EXISTS corte_sucursal_grupo (sucursal TEXT PRIMARY KEY, grupo INTEGER DEFAULT 1)`);
+  // v1.19: historial de cambios de grupo (el gerente cambia una sucursal de grupo "desde la semana X"; las semanas anteriores no cambian).
+  db.run(`CREATE TABLE IF NOT EXISTS corte_grupo_cambios (id INTEGER PRIMARY KEY AUTOINCREMENT, sucursal TEXT, grupo_antes INTEGER, grupo INTEGER,
+    desde TEXT, usuario_id INTEGER, usuario_nombre TEXT, creado TEXT DEFAULT CURRENT_TIMESTAMP)`);
   // ajustes de nomina por colaborador y periodo (retardos, multas, propinas, bonos, pre-pago, sueldo).
   db.run(`CREATE TABLE IF NOT EXISTS corte_ajustes (
     id INTEGER PRIMARY KEY AUTOINCREMENT, sucursal TEXT, colaborador_id INTEGER, colaborador_nombre TEXT,
@@ -375,15 +378,26 @@ function _normSucursal(s) {
 }
 function _normNombre(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim(); }
 // Bono semanal de la sucursal segun su venta (pestaña "Bonos" del Excel: grupo de la sucursal + rango de venta).
-async function bonoDeSucursal(sucursal, venta) {
+// Grupo de bonos de la sucursal; con `semana` (lunes AAAA-MM-DD) devuelve el que tenia ESA semana (respeta el historial de cambios).
+async function grupoDeSucursal(sucursal, semana) {
   const g1 = (sql, p) => new Promise(r => db.get(sql, p, (e, x) => r(x || null)));
+  const ns = _normSucursal(sucursal);
   let gr = await g1('SELECT grupo FROM corte_sucursal_grupo WHERE sucursal=?', [sucursal]);
   if (!gr) {   // el nombre en la app puede variar ("CL Valle", "Caralinda Studio Valle"…): se compara normalizado
-    const ns = _normSucursal(sucursal);
     const todas = await new Promise(r => db.all('SELECT sucursal, grupo FROM corte_sucursal_grupo', [], (e, x) => r(x || [])));
     gr = todas.find(x => _normSucursal(x.sucursal) === ns) || null;
   }
-  const grupo = gr ? gr.grupo : 1;   // sin grupo asignado: grupo 1 (como hasta ahora)
+  let grupo = gr ? gr.grupo : 1;   // sin grupo asignado: grupo 1 (como hasta ahora)
+  if (semana) {   // si hubo un cambio que empieza DESPUES de esa semana, esa semana usaba el grupo de antes del primero de ellos
+    const cambios = await new Promise(r => db.all('SELECT sucursal, grupo_antes, desde FROM corte_grupo_cambios WHERE date(desde) > date(?) ORDER BY date(desde), id', [semana], (e, x) => r(x || [])));
+    const prim = cambios.find(c => _normSucursal(c.sucursal) === ns);
+    if (prim) grupo = prim.grupo_antes || 1;
+  }
+  return grupo;
+}
+async function bonoDeSucursal(sucursal, venta, semana) {
+  const g1 = (sql, p) => new Promise(r => db.get(sql, p, (e, x) => r(x || null)));
+  const grupo = await grupoDeSucursal(sucursal, semana);
   const br = await g1('SELECT bono FROM corte_bonos WHERE grupo=? AND venta_min<=? ORDER BY venta_min DESC LIMIT 1', [grupo, venta]);
   const sig = await g1('SELECT venta_min, bono FROM corte_bonos WHERE grupo=? AND venta_min>? ORDER BY venta_min LIMIT 1', [grupo, venta]);
   return { grupo, bono: br ? nz(br.bono) : 0, siguiente: sig ? { venta_min: nz(sig.venta_min), bono: nz(sig.bono), faltan: Math.round((nz(sig.venta_min) - nz(venta)) * 100) / 100 } : null };
@@ -2369,7 +2383,7 @@ app.get('/api/corte/mi-corte', auth, requireRole('tecnica', 'recepcionista', 'ad
     let bonoTabla = 0;
     if (u.rol === 'recepcionista' && desde && hasta && (u.numero_id || u.sucursal)) {
       const tot = await new Promise(r => db.get('SELECT COALESCE(SUM(precio),0) v FROM servicios WHERE anulado=0 AND numero_id=? AND date(fecha) BETWEEN date(?) AND date(?)', [u.numero_id, desde, hasta], (e, x) => r(x || {})));
-      bonoTabla = (await bonoDeSucursal(u.sucursal, nz(tot.v))).bono;
+      bonoTabla = (await bonoDeSucursal(u.sucursal, nz(tot.v), semanaDe(desde).desde)).bono;
     }
     const bono_semanal = (!aj || aj.bono_auto) ? bonoTabla : nz(aj.bono_semanal), bono_mensual = aj ? nz(aj.bono_mensual) : 0;
     const retardos = aj ? nz(aj.retardos) : 0, multas = aj ? nz(aj.multas) : 0, pre_pago = aj ? nz(aj.pre_pago) : 0, propinasAj = aj ? nz(aj.propinas) : 0;
@@ -2554,7 +2568,7 @@ app.get('/api/corte/semana', auth, requireRole('recepcionista', 'admin', 'superv
 
     // Bono de la sucursal segun la venta del periodo (pestaña "Bonos" del Excel). Se le suma SOLO a la(s) recepcionista(s)
     // de la sucursal, como la fila "Bono Semanal" de Comisiones Externas. Si alguien lo fija a mano en "Ajustar", manda eso.
-    const { grupo, bono: bono_sucursal, siguiente: bono_siguiente } = await bonoDeSucursal(sucursal, t.total_semana);
+    const { grupo, bono: bono_sucursal, siguiente: bono_siguiente } = await bonoDeSucursal(sucursal, t.total_semana, semanaDe(desde).desde);
 
     // Colaboradores: usuarios de la sucursal (tecnicas y recepcionistas) + quien tenga servicios en el periodo
     // + quien tenga comisiones externas / pagos aqui aunque sea de OTRA sucursal (se reconoce por nombre).
@@ -2883,6 +2897,44 @@ app.get('/api/corte/colaboradores', auth, requireRole('recepcionista', 'admin', 
   }
   db.all("SELECT id, nombre, rol FROM usuarios WHERE (numero_id=? OR sucursal=?) AND rol IN ('tecnica','recepcionista') ORDER BY CASE rol WHEN 'tecnica' THEN 0 ELSE 1 END, nombre",
     [numero_id, sucursal], (e, rows) => e ? res.status(500).json({ error: e.message }) : res.json({ ok: true, colaboradores: rows || [] }));
+});
+
+// ----- Grupos de bonos por sucursal (v1.19): el gerente (supervisor) o admin cambia una sucursal de grupo -----
+app.get('/api/corte/grupos', auth, requireRole('admin', 'supervisor'), async (req, res) => {
+  try {
+    const asignadas = await _dbAll('SELECT sucursal, grupo FROM corte_sucursal_grupo ORDER BY sucursal');
+    const app_ = await _dbAll("SELECT DISTINCT nombre FROM sucursales WHERE activo=1 AND nombre IS NOT NULL AND nombre!=''");
+    const vistas = new Set(asignadas.map(x => _normSucursal(x.sucursal)));
+    const lista = asignadas.map(x => ({ sucursal: x.sucursal, grupo: x.grupo, asignada: true }));
+    app_.forEach(s => { if (!vistas.has(_normSucursal(s.nombre))) { vistas.add(_normSucursal(s.nombre)); lista.push({ sucursal: s.nombre, grupo: 1, asignada: false }); } });
+    lista.sort((a, b) => (a.grupo - b.grupo) || a.sucursal.localeCompare(b.sucursal));
+    const niveles = await _dbAll('SELECT grupo, venta_min, venta_max, bono FROM corte_bonos ORDER BY grupo, venta_min');
+    const tabulador = {}; niveles.forEach(n => (tabulador[n.grupo] = tabulador[n.grupo] || []).push({ venta_min: n.venta_min, venta_max: n.venta_max, bono: n.bono }));
+    const cambios = await _dbAll('SELECT * FROM corte_grupo_cambios ORDER BY id DESC LIMIT 30');
+    res.json({ ok: true, sucursales: lista, tabulador, cambios, semana_actual: semanaDe(ahoraMX()).desde });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+app.post('/api/corte/grupos', auth, requireRole('admin', 'supervisor'), async (req, res) => {
+  try {
+    const b = req.body || {};
+    const sucursal = String(b.sucursal || '').trim(), grupo = Number(b.grupo);
+    if (!sucursal) return res.status(400).json({ ok: false, error: 'Falta la sucursal' });
+    const existe = await _dbAll('SELECT 1 FROM corte_bonos WHERE grupo=? LIMIT 1', [grupo]);
+    if (!existe.length) return res.status(400).json({ ok: false, error: 'Ese grupo no tiene tabulador de bonos' });
+    const hoySem = semanaDe(ahoraMX()).desde;
+    const desde = /^\d{4}-\d{2}-\d{2}$/.test(String(b.desde || '')) ? semanaDe(b.desde).desde : hoySem;   // siempre desde un lunes
+    const ns = _normSucursal(sucursal);
+    const fila = (await _dbAll('SELECT sucursal, grupo FROM corte_sucursal_grupo')).find(x => _normSucursal(x.sucursal) === ns);
+    const antes = fila ? fila.grupo : 1;
+    const clave = fila ? fila.sucursal : sucursal;
+    if (antes === grupo) return res.json({ ok: true, sin_cambio: true });
+    await new Promise((ok, ko) => db.run('INSERT INTO corte_sucursal_grupo (sucursal, grupo) VALUES (?, ?) ON CONFLICT(sucursal) DO UPDATE SET grupo=excluded.grupo', [clave, grupo], e => e ? ko(e) : ok()));
+    await new Promise((ok, ko) => db.run('INSERT INTO corte_grupo_cambios (sucursal, grupo_antes, grupo, desde, usuario_id, usuario_nombre, creado) VALUES (?,?,?,?,?,?,?)',
+      [clave, antes, grupo, desde, req.user.id || null, req.user.nombre || null, ahoraMX()], e => e ? ko(e) : ok()));
+    auditarCorte(req, { sucursal: clave, accion: 'editar', entidad: 'grupo_bonos', riesgo: desde < hoySem ? 2 : 1, antes: { grupo: antes }, despues: { grupo, desde },
+      resumen: `Cambió ${clave} del Grupo ${antes} al Grupo ${grupo} de bonos desde la semana del ${desde}` + (desde < hoySem ? ' (cambia semanas pasadas)' : '') });
+    res.json({ ok: true, sucursal: clave, grupo_antes: antes, grupo, desde });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 
 // ----- Bitacora de cambios del corte (gerente/supervisor y admin) -----

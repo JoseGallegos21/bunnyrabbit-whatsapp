@@ -170,6 +170,7 @@
   <div class="tab" onclick="switchTab('calendario', this)">📅 Calendario</div>
   <div class="tab" onclick="switchTab('chats', this)">💬 Chats</div>
   <div class="tab" onclick="switchTab('usuarios', this)">👥 Equipo</div>
+  <div class="tab" onclick="switchTab('grupos', this)">🏆 Grupos de bonos</div>
   <div class="tab" onclick="switchTab('auditoria', this)">🧾 Auditoría de cortes <span id="audBadge" style="display:none;background:#e74c3c;color:#fff;border-radius:10px;padding:0 6px;font-size:11px;margin-left:2px"></span></div>
 </div>
 
@@ -208,6 +209,18 @@
   </div>
 
   <!-- TAB AUDITORÍA DE CORTES: quién cambió qué en el sistema de cortes, por sucursal -->
+  <div class="tab-panel" id="tab-grupos">
+    <div class="section-title">Grupos de bonos por sucursal</div>
+    <p style="color:#8696a0;font-size:13px;margin:-8px 0 16px;max-width:760px">El bono semanal de recepción sale solo del tabulador del grupo de cada sucursal, según lo que vende en la semana. Aquí puedes cambiar una sucursal de grupo y elegir <b>desde qué semana</b> aplica: las semanas anteriores se quedan como estaban. Cada cambio queda en la Auditoría de cortes.</p>
+    <div class="metricas-grid" id="grTabulador"></div>
+    <div class="tabla-container">
+      <table><thead><tr><th>Sucursal</th><th>Grupo actual</th><th>Cambiar a</th><th>Desde la semana del</th><th></th></tr></thead>
+        <tbody id="grLista"><tr><td colspan="5" class="loading">Cargando...</td></tr></tbody></table>
+    </div>
+    <div class="section-title" style="margin-top:20px">Últimos cambios</div>
+    <div id="grCambios" style="font-size:13px;color:#8696a0"></div>
+  </div>
+
   <div class="tab-panel" id="tab-auditoria">
     <div class="section-title">Auditoría del sistema de cortes</div>
     <p style="color:#8696a0;font-size:13px;margin:-8px 0 16px;max-width:760px">Cada servicio, cobro corregido, anulación, gasto, pago, ajuste de nómina y cierre de caja queda registrado con quién lo hizo y cuándo. Nadie puede editar ni borrar esta bitácora desde la app.</p>
@@ -219,7 +232,7 @@
       <select id="audUsuario" class="filter-input" onchange="audCargar()"><option value="">Todos los usuarios</option></select>
       <select id="audEntidad" class="filter-input" onchange="audCargar()">
         <option value="">Todo</option><option value="servicio">Servicios</option><option value="cierre">Cierres de caja</option><option value="egreso">Gastos</option>
-        <option value="pago">Pagos a colaboradores</option><option value="ajuste">Ajustes de nómina</option><option value="gastos_fijos">Gastos fijos</option><option value="tasa_banco">Comisión bancaria</option><option value="excel">Excel</option>
+        <option value="pago">Pagos a colaboradores</option><option value="ajuste">Ajustes de nómina</option><option value="gastos_fijos">Gastos fijos</option><option value="tasa_banco">Comisión bancaria</option><option value="excel">Excel</option><option value="grupo_bonos">Grupos de bonos</option>
       </select>
       <select id="audRiesgo" class="filter-input" onchange="audCargar()"><option value="">Todos los cambios</option><option value="1">Solo para revisar</option><option value="2">Solo riesgo alto</option></select>
       <button class="btn-hoy" style="padding:6px 12px" onclick="audSemana(0)">Esta semana</button>
@@ -520,11 +533,50 @@ function switchTab(tab, el) {
   if (tab === 'chats') cargarChats();
   if (tab === 'usuarios') cargarUsuarios();
   if (tab === 'auditoria') audInit();
+  if (tab === 'grupos') grCargar();
+}
+
+// ── GRUPOS DE BONOS (v1.19) ──
+let grDatos = null;
+const grMoney = n => '$' + Number(n || 0).toLocaleString('es-MX', { maximumFractionDigits: 0 });
+function grFecha(f) { const m = String(f || '').slice(0, 10).split('-'); return m.length === 3 ? m[2] + '/' + m[1] + '/' + m[0] : '—'; }
+async function grCargar() {
+  const d = await api('/api/corte/grupos').catch(() => null);
+  const tb = document.getElementById('grLista');
+  if (!d || !d.ok) { tb.innerHTML = '<tr><td colspan="5" style="color:#e74c3c">' + _escAl((d && d.error) || 'No se pudo cargar') + '</td></tr>'; return; }
+  grDatos = d;
+  const grupos = Object.keys(d.tabulador).map(Number).sort();
+  document.getElementById('grTabulador').innerHTML = grupos.map(g => {
+    const nv = d.tabulador[g], n = d.sucursales.filter(s => s.grupo === g).length;
+    return '<div class="metrica-card"><div class="label">Grupo ' + g + ' · ' + n + ' sucursal' + (n === 1 ? '' : 'es') + '</div>' +
+      '<div style="margin-top:10px;font-size:13px;line-height:1.7">' + nv.map(x => '<div style="display:flex;justify-content:space-between;gap:12px"><span style="color:#8696a0">' + grMoney(x.venta_min) + ' – ' + grMoney(x.venta_max) + '</span><b style="color:#00a884">' + grMoney(x.bono) + '</b></div>').join('') + '</div>' +
+      '<div class="sub">Venta semanal de la sucursal → bono de recepción. Menos de ' + grMoney(nv[0] && nv[0].venta_min) + ': sin bono.</div></div>';
+  }).join('');
+  tb.innerHTML = d.sucursales.map((s, i) =>
+    '<tr><td><b>' + _escAl(s.sucursal) + '</b>' + (s.asignada ? '' : '<div style="font-size:11px;color:#f0b429">sin grupo asignado (usa Grupo 1)</div>') + '</td>' +
+    '<td>Grupo ' + s.grupo + '</td>' +
+    '<td><select id="grSel' + i + '" class="filter-input">' + grupos.map(g => '<option value="' + g + '"' + (g === s.grupo ? ' selected' : '') + '>Grupo ' + g + '</option>').join('') + '</select></td>' +
+    '<td><input type="date" id="grDesde' + i + '" class="filter-input" style="padding:6px 8px" value="' + d.semana_actual + '"></td>' +
+    '<td><button class="btn-hoy" onclick="grGuardar(' + i + ')">Guardar</button></td></tr>').join('');
+  document.getElementById('grCambios').innerHTML = d.cambios.length ? d.cambios.map(c =>
+    '<div style="padding:8px 0;border-bottom:1px solid #2a3942"><b style="color:#e9edef">' + _escAl(c.sucursal) + '</b>: Grupo ' + c.grupo_antes + ' → <b style="color:#00a884">Grupo ' + c.grupo + '</b> desde la semana del ' + grFecha(c.desde) +
+    ' · <span>' + _escAl(c.usuario_nombre || '—') + ', ' + grFecha(c.creado) + '</span></div>').join('') : 'Todavía no hay cambios.';
+}
+async function grGuardar(i) {
+  const s = grDatos.sucursales[i], g = Number(document.getElementById('grSel' + i).value), desde = document.getElementById('grDesde' + i).value;
+  if (g === s.grupo) { alert(s.sucursal + ' ya está en el Grupo ' + g + '.'); return; }
+  if (!desde) { alert('Elige desde qué semana aplica el cambio.'); return; }
+  const pasada = desde < grDatos.semana_actual;
+  if (!confirm('¿Cambiar ' + s.sucursal + ' del Grupo ' + s.grupo + ' al Grupo ' + g + ' desde la semana del ' + grFecha(desde) + '?\n\n' +
+    (pasada ? '⚠️ Esa fecha ya pasó: el bono de esas semanas se va a recalcular.' : 'Las semanas anteriores se quedan como estaban.'))) return;
+  const r = await api('/api/corte/grupos', { method: 'POST', body: JSON.stringify({ sucursal: s.sucursal, grupo: g, desde }) }).catch(() => null);
+  if (!r || !r.ok) { alert((r && r.error) || 'No se pudo guardar el cambio'); return; }
+  grCargar();
 }
 
 // ── AUDITORÍA DE CORTES ──
 const AUD_ACC = { crear: 'Registró', editar: 'Cambió', anular: 'Anuló', borrar: 'Borró', cerrar: 'Cerró caja', recerrar: 'Volvió a cerrar' };
-const AUD_ENT = { servicio: 'Servicio', cierre: 'Cierre de caja', egreso: 'Gasto', pago: 'Pago', ajuste: 'Nómina', gastos_fijos: 'Gastos fijos', tasa_banco: 'Comisión bancaria', excel: 'Excel' };
+const AUD_ENT = { servicio: 'Servicio', cierre: 'Cierre de caja', egreso: 'Gasto', pago: 'Pago', ajuste: 'Nómina', gastos_fijos: 'Gastos fijos', tasa_banco: 'Comisión bancaria', excel: 'Excel', grupo_bonos: 'Grupo de bonos' };
 let audIniciado = false, audUsuarioSel = '';
 function audYmd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 function audSemana(off) {

@@ -1,5 +1,17 @@
 # Changelog — BunnyRabbit
 
+## v1.19.0 — Los gerentes cambian el grupo de bonos de cada sucursal (rama `feature/cortes`, 2 dic 2026)
+
+### Nuevo
+- Panel del gerente (supervisor.html, también admin) → pestaña **🏆 Grupos de bonos**: tabulador de cada grupo, lista de sucursales con su grupo, selector "Cambiar a" y **"Desde la semana del"** (por defecto la semana actual). `GET/POST /api/corte/grupos` (admin, supervisor).
+- Historial `corte_grupo_cambios` (grupo antes/después, desde qué lunes, quién): `grupoDeSucursal(sucursal, semana)` devuelve el grupo que tenía ESA semana, así un cambio no mueve el bono de semanas anteriores. Si se elige una fecha pasada, se avisa y la bitácora lo marca riesgo alto.
+- Bitácora: entidad `grupo_bonos` ("Cambió X del Grupo 1 al Grupo 2 de bonos desde la semana del …"), con filtro propio en Auditoría de cortes.
+
+## v1.18.1 – v1.18.3 (2 dic 2026)
+- Corte semanal: etiqueta junto al título con el grupo de bonos, el bono de la semana y cuánto falta para el siguiente nivel (`bono_siguiente`).
+- Nómina por colaborador: botón **✏️ Externos (n)** para editar o borrar comisiones y bonos externos desde la tabla; la celda Comisiones marca "+$X externo".
+- El **bono semanal ya no se captura a mano**: sale solo del tabulador. Se quitó del formulario y el servidor lo rechaza (los movimientos viejos de ese tipo se pueden editar o borrar). "Ajustar" conserva el campo para casos especiales.
+
 ## v1.18.0 — Bonos automáticos con los Acuerdos 2025, editar movimientos y "¿quién es?" (rama `feature/cortes`, 2 dic 2026)
 
 ### Nuevo

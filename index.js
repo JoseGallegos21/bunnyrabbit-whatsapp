@@ -325,15 +325,8 @@ function seedCorteDefaults() {
       console.log('[CORTE] tasas de comision sembradas');
     }
   });
-  db.get('SELECT COUNT(*) n FROM corte_bonos', (e, r) => {
-    if (!e && r && r.n === 0) {
-      const g1 = [[30000,35000,1000],[35000,40000,1250],[40000,45000,2000],[45000,50000,2250],[50000,55000,3000],[55000,60000,3250],[60000,65000,4000],[65000,70000,4250],[70000,75000,5000]];
-      const g2 = TAB_BONOS_2025[2];
-      g1.forEach(b => db.run('INSERT INTO corte_bonos (grupo,venta_min,venta_max,bono) VALUES (1,?,?,?)', b));
-      g2.forEach(b => db.run('INSERT INTO corte_bonos (grupo,venta_min,venta_max,bono) VALUES (2,?,?,?)', b));
-      console.log('[CORTE] tabla de bonos sembrada');
-    }
-  });
+  // La tabla de bonos se siembra abajo con TAB_BONOS_2025 (solo lo que falte). Antes habia aqui una siembra
+  // "si esta vacia" que, en una base nueva, corria despues y duplicaba los 18 niveles.
   db.run("INSERT OR IGNORE INTO corte_sucursal_grupo (sucursal, grupo) VALUES ('Caralinda San Rafael', 1)");
   // v1.18: tabulador completo de "Bonos Semanales para Encargados" y grupo de cada sucursal (Acuerdos 2025, vigente desde 3 feb 2025).
   // Solo agrega lo que falte (no pisa montos ni grupos que alguien ya haya cambiado).

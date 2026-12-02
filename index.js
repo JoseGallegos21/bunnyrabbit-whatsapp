@@ -2776,7 +2776,11 @@ async function colaboradoraDePago(b, numero_id, sucursal) {
     const us = await new Promise(r => db.all("SELECT id, nombre, nombre_corte, sucursal FROM usuarios WHERE rol IN ('tecnica','recepcionista','supervisor')", [], (e, y) => r(y || [])));
     const x = us.find(v => _normNombre(v.nombre) === nn || (v.nombre_corte && _normNombre(v.nombre_corte) === nn));
     if (x) { u = { id: x.id, nombre: x.nombre }; if (x.sucursal && x.sucursal !== sucursal) otra = x.sucursal; }
-    else if (nn.length >= 3) u = { id: null, nombre: String(b.colaborador_nombre).trim().replace(/\s+/g, ' ').slice(0, 80) };   // sin usuario en la app: se lleva por nombre
+    else if (nn.length >= 3) {   // v1.19: sin usuario SOLO si ya existe como colaboradora en los servicios (Excel); nada de nombres libres
+      const sv = await new Promise(r => db.all("SELECT DISTINCT TRIM(tecnica_nombre) n FROM servicios WHERE tecnica_id IS NULL AND anulado=0 AND TRIM(COALESCE(tecnica_nombre,''))<>''", [], (e, y) => r(y || [])));
+      const k = sv.find(v => _normNombre(v.n) === nn);
+      if (k) u = { id: null, nombre: k.n };
+    }
   }
   return { u, otra };
 }
@@ -2799,7 +2803,7 @@ app.post('/api/corte/pagos', auth, requireRole('recepcionista', 'admin', 'superv
     const metodo = tipo === 'Pagado' ? (b.metodo === 'Transferencia' ? 'Transferencia' : 'Efectivo') : '—';
     // La colaboradora puede ser de ESTA o de OTRA sucursal: se reconoce por id o por nombre (nombre en la app o nombre del Excel).
     const { u, otra } = await colaboradoraDePago(b, numero_id, sucursal);
-    if (!u) return res.status(400).json({ error: 'Escribe el nombre de la colaboradora' });
+    if (!u) return res.status(400).json({ error: 'Elige a la persona de la lista: tiene que estar registrada en la app' });
     const cantidad = Math.round(nz(b.cantidad) * 100) / 100;
     if (cantidad <= 0) return res.status(400).json({ error: 'Cantidad inválida' });
     const fecha = b.fecha ? (String(b.fecha).length === 10 ? b.fecha + ' ' + ahoraMX().slice(11) : b.fecha) : ahoraMX();
@@ -2839,7 +2843,7 @@ app.post('/api/corte/pagos/:id/editar', auth, requireRole('recepcionista', 'admi
     const cambiaNombre = b.colaborador_id ? Number(b.colaborador_id) !== Number(ant.colaborador_id) : (b.colaborador_nombre && _normNombre(b.colaborador_nombre) !== _normNombre(ant.colaborador_nombre));
     if (cambiaNombre) {
       const r = await colaboradoraDePago(b, ant.numero_id, ant.sucursal);
-      if (!r.u) return res.status(400).json({ error: 'Escribe el nombre de la colaboradora' });
+      if (!r.u) return res.status(400).json({ error: 'Elige a la persona de la lista: tiene que estar registrada en la app' });
       colId = r.u.id; colNom = r.u.nombre; otra = r.otra;
     }
     // Candado de efectivo: si queda como pago en efectivo, no puede pasar de lo que hay en caja (sin contar este mismo pago)
@@ -2888,8 +2892,9 @@ app.get('/api/corte/colaboradores', auth, requireRole('recepcionista', 'admin', 
   const { numero_id, sucursal } = await numeroCorte(req);
   if (req.query.todas) {
     const rows = await _dbAll("SELECT id, nombre, nombre_corte, rol, sucursal FROM usuarios WHERE rol IN ('tecnica','recepcionista') ORDER BY (sucursal=?) DESC, sucursal, nombre", [sucursal || '']);
-    // Personas sin usuario que ya aparecen por nombre en servicios o pagos (Excel / registradas a mano), para sugerirlas
-    const sinU = await _dbAll("SELECT nombre, sucursal, MAX(f) ultima FROM (SELECT TRIM(tecnica_nombre) nombre, sucursal, fecha f FROM servicios WHERE tecnica_id IS NULL AND anulado=0 AND TRIM(COALESCE(tecnica_nombre,''))<>'' UNION ALL SELECT TRIM(colaborador_nombre), sucursal, fecha FROM corte_pagos WHERE colaborador_id IS NULL AND COALESCE(anulado,0)=0 AND TRIM(COALESCE(colaborador_nombre,''))<>'') GROUP BY nombre COLLATE NOCASE ORDER BY ultima DESC", []);
+    // Personas sin usuario que ya aparecen como colaboradoras en los servicios (Excel), para sugerirlas.
+    // v1.19: ya NO se toman los nombres escritos a mano en pagos (así se colaban "vanesa arelici" y similares).
+    const sinU = await _dbAll("SELECT TRIM(tecnica_nombre) nombre, sucursal, MAX(fecha) ultima FROM servicios WHERE tecnica_id IS NULL AND anulado=0 AND TRIM(COALESCE(tecnica_nombre,''))<>'' GROUP BY TRIM(tecnica_nombre) COLLATE NOCASE ORDER BY ultima DESC", []);
     const yaEstan = new Set(); rows.forEach(u => [u.nombre, u.nombre_corte].forEach(x => x && yaEstan.add(_normNombre(x))));
     const conocidos = []; const vistos = new Set();
     sinU.forEach(x => { const nn = _normNombre(x.nombre); if (nn.length >= 3 && !yaEstan.has(nn) && !vistos.has(nn)) { vistos.add(nn); conocidos.push({ id: null, nombre: x.nombre, sucursal: x.sucursal, sin_usuario: true }); } });

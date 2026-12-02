@@ -1930,32 +1930,33 @@ function cxsExtGuardar(){
 // ---- v1.18: sugerencias de "quién puede ser" + editar movimientos de Pagos ----
 var cxsExtConocidos=[], cxsSugLista={};
 function cxsTok(x){ return cxsNorm(x).replace(/[^a-z0-9 ]/g,' ').split(/\s+/).filter(Boolean); }
-function cxsLev(a,b){ if(Math.abs(a.length-b.length)>2) return 9; var d=[],i,j; for(i=0;i<=a.length;i++){ d[i]=[i]; } for(j=1;j<=b.length;j++) d[0][j]=j;
+function cxsLev(a,b){ var d=[],i,j; for(i=0;i<=a.length;i++){ d[i]=[i]; } for(j=1;j<=b.length;j++) d[0][j]=j;
   for(i=1;i<=a.length;i++) for(j=1;j<=b.length;j++) d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]===b[j-1]?0:1)); return d[a.length][b.length]; }
+// Parecido 0..1 entre una palabra escrita y una del nombre (igual = 1; empieza igual ≈ 0.95; si no, por letras distintas)
+function cxsSim(w,c){ if(c===w) return 1; if(c.indexOf(w)===0) return w.length>=3?0.95:0.8; var m=Math.max(w.length,c.length); return m?1-cxsLev(w,c)/m:0; }
+// Parecido de lo escrito con un nombre: promedio, por palabra escrita, de la palabra del nombre que más se le parece
+function cxsSimNombre(qt,n){ var ct=cxsTok(n); if(!ct.length||!qt.length) return 0; var t=0;
+  qt.forEach(function(w){ var m=0; ct.forEach(function(c){ m=Math.max(m,cxsSim(w,c)); }); t+=m; }); return t/qt.length; }
 function cxsUsuarias(){ return (cxsExtCols||[]).map(function(c){ return {id:c.id,nombre:c.nombre,nombre_corte:c.nombre_corte,rol:c.rol,sucursal:c.sucursal}; }); }
-// Personas sin usuario: se omiten las que en realidad parecen una usuaria mal escrita ("vanesa araceli" = Vanessa Araceli Peña García)
+// Solo personas registradas: usuarias de la app + colaboradoras que ya están en los servicios (Excel) sin usuario.
+// Una "sin usuario" que en realidad es una usuaria mal escrita no se ofrece aparte.
 function cxsPersonas(){ var us=cxsUsuarias();
-  return us.concat((cxsExtConocidos||[]).filter(function(c){ return !cxsPuntuar(cxsTok(c.nombre),us).length; })
+  return us.concat((cxsExtConocidos||[]).filter(function(c){ var r=cxsPuntuar(cxsTok(c.nombre),us); return !(r.length && r[0].s>=0.75); })
     .map(function(c){ return {id:null,nombre:c.nombre,sucursal:c.sucursal,sin_usuario:true}; })); }
-// Candidatas: cada palabra escrita debe parecerse a una palabra del nombre (igual, empieza igual o con 1-2 letras distintas)
-function cxsCandidatos(q){
-  var qt=cxsTok(q); if(!qt.length || String(q||'').trim().length<2) return [];
-  return cxsPuntuar(qt,cxsPersonas()).slice(0,6);
-}
 function cxsPuntuar(qt,lista){
   var suc=cxsData&&cxsData.sucursal;
   return lista.map(function(p){
-    var best=0;
-    [p.nombre,p.nombre_corte].forEach(function(n){ if(!n) return; var ct=cxsTok(n), pts=0, ok=true;
-      qt.forEach(function(w){ var m=0; ct.forEach(function(c){
-          if(c===w) m=Math.max(m,3);
-          else if(c.indexOf(w)===0) m=Math.max(m,2);
-          else if(w.length>=4 && cxsLev(w,c)<=(w.length>=7?2:1)) m=Math.max(m,1); });
-        if(!m) ok=false; pts+=m; });
-      if(ok) best=Math.max(best,pts); });
-    return best?{p:p,s:best+(p.sucursal===suc?0.5:0)+(p.sin_usuario?0:1)}:null;
-  }).filter(Boolean).sort(function(a,b){ return b.s-a.s; }).map(function(x){ return x.p; });
+    var s=Math.max(cxsSimNombre(qt,p.nombre),p.nombre_corte?cxsSimNombre(qt,p.nombre_corte):0);
+    return s>=0.45?{p:p,s:s,o:s+(p.sucursal===suc?0.03:0)+(p.sin_usuario?0:0.03)}:null;
+  }).filter(Boolean).sort(function(a,b){ return b.o-a.o; });
 }
+// Las que se parecen bien; si ninguna se parece bien, las más parecidas. Nunca un nombre libre.
+function cxsCandidatosS(q){
+  var qt=cxsTok(q); if(!qt.length || String(q||'').trim().length<2) return [];
+  var r=cxsPuntuar(qt,cxsPersonas()), buenos=r.filter(function(x){ return x.s>=0.7; });
+  return (buenos.length?buenos:r).slice(0,5);
+}
+function cxsCandidatos(q){ return cxsCandidatosS(q).map(function(x){ return x.p; }); }
 function cxsEstilosSug(){ if(document.getElementById('cxsSugCss')) return; var st=document.createElement('style'); st.id='cxsSugCss';
   st.textContent='.cxs-sug{position:absolute;left:0;right:0;top:100%;z-index:50;background:#fff;border:1px solid #d6dbe0;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.12);margin-top:4px;display:none;overflow:hidden}'+
   '.cxs-sug div.op{padding:8px 10px;cursor:pointer;font-size:13px;border-bottom:1px solid #f0f2f4;color:#111b21}.cxs-sug div.op:hover{background:#eef7f4}'+
@@ -1964,9 +1965,10 @@ function cxsEstilosSug(){ if(document.getElementById('cxsSugCss')) return; var s
 function cxsSugerir(inp,boxId){
   cxsEstilosSug(); if(inp.dataset.selNombre!==inp.value){ delete inp.dataset.selId; delete inp.dataset.selNombre; }
   var box=document.getElementById(boxId); if(!box) return;
-  var c=cxsCandidatos(inp.value); cxsSugLista[boxId]=c;
-  if(!c.length || inp.dataset.selNombre===inp.value){ box.style.display='none'; box.innerHTML=''; return; }
-  box.innerHTML='<div class="hd">¿Quién es? Toca a la persona correcta</div>'+c.map(function(p,i){
+  var cs=cxsCandidatosS(inp.value), c=cs.map(function(x){ return x.p; }); cxsSugLista[boxId]=c;
+  if(inp.dataset.selNombre===inp.value || inp.value.trim().length<2){ box.style.display='none'; box.innerHTML=''; return; }
+  if(!c.length){ box.innerHTML='<div class="hd" style="color:#c62828">No hay nadie registrado con ese nombre. Revisa cómo se escribe.</div>'; box.style.display='block'; return; }
+  box.innerHTML='<div class="hd">'+(cs[0].s<0.7?'No hay nadie con ese nombre exacto. ¿Es alguna de estas personas?':'¿Quién es? Toca a la persona correcta')+'</div>'+c.map(function(p,i){
     return '<div class="op" onmousedown="event.preventDefault();cxsElegir(&quot;'+inp.id+'&quot;,&quot;'+boxId+'&quot;,'+i+')"><b>'+cxEsc(p.nombre)+'</b>'+
       '<div class="t">'+(p.sin_usuario?'sin usuario en la app':cxEsc(p.rol||''))+(p.sucursal?' · '+cxEsc(p.sucursal):'')+(p.nombre_corte&&cxsNorm(p.nombre_corte)!==cxsNorm(p.nombre)?' · en el Excel: '+cxEsc(p.nombre_corte):'')+'</div></div>'; }).join('');
   box.style.display='block';
@@ -1978,15 +1980,19 @@ function cxsElegir(inpId,boxId,i){
   document.getElementById(boxId).style.display='none';
 }
 // Devuelve {id,nombre} de la persona, o false si hay que elegir de la lista / se canceló
+// Devuelve {id,nombre} de una persona REGISTRADA, o false si hay que elegirla de la lista / se canceló (v1.19: ya no hay nombres libres)
 function cxsResolverPersona(inp,boxId){
-  var nom=(inp.value||'').trim(); if(nom.length<3){ alert('Escribe el nombre de la colaboradora'); return false; }
+  var nom=(inp.value||'').trim(); if(nom.length<2){ alert('Escribe el nombre y elige a la persona de la lista'); return false; }
   if(inp.dataset.selNombre===nom) return {id:inp.dataset.selId?Number(inp.dataset.selId):null,nombre:nom};
   var exacta=cxsPersonas().filter(function(p){ return cxsNorm(p.nombre)===cxsNorm(nom) || (p.nombre_corte && cxsNorm(p.nombre_corte)===cxsNorm(nom)); })[0];
   if(exacta) return {id:exacta.id,nombre:exacta.nombre};
-  var c=cxsCandidatos(nom);
-  if(c.length===1){ if(confirm('¿Es '+c[0].nombre+(c[0].sucursal?' ('+c[0].sucursal+')':'')+'?')) return {id:c[0].id,nombre:c[0].nombre}; }
-  else if(c.length>1){ alert('Hay '+c.length+' personas que se parecen a “'+nom+'”. Elige la correcta de la lista.'); inp.focus(); cxsSugerir(inp,boxId); return false; }
-  return confirm('“'+nom+'” no está en la app. Se registrará solo con su nombre (sin usuario). ¿Continuar?') ? {id:null,nombre:nom} : false;
+  var c=cxsCandidatosS(nom), otra=function(){ inp.focus(); cxsSugerir(inp,boxId); return false; };
+  if(!c.length){ alert('No hay nadie registrado parecido a “'+nom+'”. Revisa cómo se escribe; si es alguien nuevo, primero hay que darle de alta en la app.'); return otra(); }
+  if(c.length===1 || (c[0].s>=0.8 && c[0].s-c[1].s>=0.15)){
+    if(confirm('¿Es '+c[0].p.nombre+(c[0].p.sucursal?' ('+c[0].p.sucursal+')':'')+'?')) return {id:c[0].p.id,nombre:c[0].p.nombre};
+    return otra();
+  }
+  alert('Elige a la persona correcta de la lista.'); return otra();
 }
 function cxsEditarPago(id,contId){
   contId=contId||('cxsPEd'+id);

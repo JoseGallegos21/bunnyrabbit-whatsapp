@@ -1933,7 +1933,7 @@ function cxsTok(x){ return cxsNorm(x).replace(/[^a-z0-9 ]/g,' ').split(/\s+/).fi
 function cxsLev(a,b){ var d=[],i,j; for(i=0;i<=a.length;i++){ d[i]=[i]; } for(j=1;j<=b.length;j++) d[0][j]=j;
   for(i=1;i<=a.length;i++) for(j=1;j<=b.length;j++) d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]===b[j-1]?0:1)); return d[a.length][b.length]; }
 // Parecido 0..1 entre una palabra escrita y una del nombre (igual = 1; empieza igual ≈ 0.95; si no, por letras distintas)
-function cxsSim(w,c){ if(c===w) return 1; if(c.indexOf(w)===0) return w.length>=3?0.95:0.8; var m=Math.max(w.length,c.length); return m?1-cxsLev(w,c)/m:0; }
+function cxsSim(w,c){ if(c===w) return 1; if(c.indexOf(w)===0) return w.length>=3?0.95:0.8; var m=Math.max(w.length,c.length); if(!m) return 0; var v=1-cxsLev(w,c)/m; return w[0]===c[0]?v:v*0.7; }   // si no empieza con la misma letra, cuenta menos
 // Parecido de lo escrito con un nombre: promedio, por palabra escrita, de la palabra del nombre que más se le parece
 function cxsSimNombre(qt,n){ var ct=cxsTok(n); if(!ct.length||!qt.length) return 0; var t=0;
   qt.forEach(function(w){ var m=0; ct.forEach(function(c){ m=Math.max(m,cxsSim(w,c)); }); t+=m; }); return t/qt.length; }
@@ -1947,7 +1947,7 @@ function cxsPuntuar(qt,lista){
   var suc=cxsData&&cxsData.sucursal;
   return lista.map(function(p){
     var s=Math.max(cxsSimNombre(qt,p.nombre),p.nombre_corte?cxsSimNombre(qt,p.nombre_corte):0);
-    return s>=0.45?{p:p,s:s,o:s+(p.sucursal===suc?0.03:0)+(p.sin_usuario?0:0.03)}:null;
+    return s>=0.55?{p:p,s:s,o:s+(p.sucursal===suc?0.03:0)+(p.sin_usuario?0:0.03)}:null;
   }).filter(Boolean).sort(function(a,b){ return b.o-a.o; });
 }
 // Las que se parecen bien; si ninguna se parece bien, las más parecidas. Nunca un nombre libre.

@@ -2891,7 +2891,7 @@ app.post('/api/corte/pagos/:id/borrar', auth, requireRole('recepcionista', 'admi
 app.get('/api/corte/colaboradores', auth, requireRole('recepcionista', 'admin', 'supervisor'), async (req, res) => {
   const { numero_id, sucursal } = await numeroCorte(req);
   if (req.query.todas) {
-    const rows = await _dbAll("SELECT id, nombre, nombre_corte, rol, sucursal FROM usuarios WHERE rol IN ('tecnica','recepcionista') ORDER BY (sucursal=?) DESC, sucursal, nombre", [sucursal || '']);
+    const rows = await _dbAll("SELECT id, nombre, nombre_corte, rol, sucursal FROM usuarios WHERE rol IN ('tecnica','recepcionista','supervisor') ORDER BY (sucursal=?) DESC, sucursal, nombre", [sucursal || '']);
     // Personas sin usuario que ya aparecen como colaboradoras en los servicios (Excel), para sugerirlas.
     // v1.19: ya NO se toman los nombres escritos a mano en pagos (así se colaban "vanesa arelici" y similares).
     const sinU = await _dbAll("SELECT TRIM(tecnica_nombre) nombre, sucursal, MAX(fecha) ultima FROM servicios WHERE tecnica_id IS NULL AND anulado=0 AND TRIM(COALESCE(tecnica_nombre,''))<>'' GROUP BY TRIM(tecnica_nombre) COLLATE NOCASE ORDER BY ultima DESC", []);

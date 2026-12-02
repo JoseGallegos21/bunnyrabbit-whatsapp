@@ -1920,13 +1920,19 @@ var cxsExtConocidos=[], cxsSugLista={};
 function cxsTok(x){ return cxsNorm(x).replace(/[^a-z0-9 ]/g,' ').split(/\s+/).filter(Boolean); }
 function cxsLev(a,b){ if(Math.abs(a.length-b.length)>2) return 9; var d=[],i,j; for(i=0;i<=a.length;i++){ d[i]=[i]; } for(j=1;j<=b.length;j++) d[0][j]=j;
   for(i=1;i<=a.length;i++) for(j=1;j<=b.length;j++) d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]===b[j-1]?0:1)); return d[a.length][b.length]; }
-function cxsPersonas(){ return (cxsExtCols||[]).map(function(c){ return {id:c.id,nombre:c.nombre,nombre_corte:c.nombre_corte,rol:c.rol,sucursal:c.sucursal}; })
-  .concat((cxsExtConocidos||[]).map(function(c){ return {id:null,nombre:c.nombre,sucursal:c.sucursal,sin_usuario:true}; })); }
+function cxsUsuarias(){ return (cxsExtCols||[]).map(function(c){ return {id:c.id,nombre:c.nombre,nombre_corte:c.nombre_corte,rol:c.rol,sucursal:c.sucursal}; }); }
+// Personas sin usuario: se omiten las que en realidad parecen una usuaria mal escrita ("vanesa araceli" = Vanessa Araceli Peña García)
+function cxsPersonas(){ var us=cxsUsuarias();
+  return us.concat((cxsExtConocidos||[]).filter(function(c){ return !cxsPuntuar(cxsTok(c.nombre),us).length; })
+    .map(function(c){ return {id:null,nombre:c.nombre,sucursal:c.sucursal,sin_usuario:true}; })); }
 // Candidatas: cada palabra escrita debe parecerse a una palabra del nombre (igual, empieza igual o con 1-2 letras distintas)
 function cxsCandidatos(q){
   var qt=cxsTok(q); if(!qt.length || String(q||'').trim().length<2) return [];
+  return cxsPuntuar(qt,cxsPersonas()).slice(0,6);
+}
+function cxsPuntuar(qt,lista){
   var suc=cxsData&&cxsData.sucursal;
-  return cxsPersonas().map(function(p){
+  return lista.map(function(p){
     var best=0;
     [p.nombre,p.nombre_corte].forEach(function(n){ if(!n) return; var ct=cxsTok(n), pts=0, ok=true;
       qt.forEach(function(w){ var m=0; ct.forEach(function(c){
@@ -1935,8 +1941,8 @@ function cxsCandidatos(q){
           else if(w.length>=4 && cxsLev(w,c)<=(w.length>=7?2:1)) m=Math.max(m,1); });
         if(!m) ok=false; pts+=m; });
       if(ok) best=Math.max(best,pts); });
-    return best?{p:p,s:best+(p.sucursal===suc?0.5:0)+(p.sin_usuario?0:0.25)}:null;
-  }).filter(Boolean).sort(function(a,b){ return b.s-a.s; }).slice(0,6).map(function(x){ return x.p; });
+    return best?{p:p,s:best+(p.sucursal===suc?0.5:0)+(p.sin_usuario?0:1)}:null;
+  }).filter(Boolean).sort(function(a,b){ return b.s-a.s; }).map(function(x){ return x.p; });
 }
 function cxsEstilosSug(){ if(document.getElementById('cxsSugCss')) return; var st=document.createElement('style'); st.id='cxsSugCss';
   st.textContent='.cxs-sug{position:absolute;left:0;right:0;top:100%;z-index:50;background:#fff;border:1px solid #d6dbe0;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.12);margin-top:4px;display:none;overflow:hidden}'+

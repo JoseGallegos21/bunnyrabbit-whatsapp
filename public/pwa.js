@@ -1,23 +1,27 @@
-// App instalable (PWA): registra el service worker y ofrece "Instalar app".
-// Android/Chrome: botón que abre el instalador. iPhone/iPad (Safari): instrucciones de "Agregar a inicio".
+// App instalable (PWA) SOLO en teléfonos (Android y iPhone).
+// En computadoras y tabletas no se agrega el manifest ni se muestra aviso: la página queda como siempre.
+// Android/Chrome: botón que abre el instalador. iPhone (Safari): instrucciones de "Agregar a inicio".
 (function () {
-  if ('serviceWorker' in navigator) {
-    window.addEventListener('load', function () {
-      navigator.serviceWorker.register('/sw.js').catch(function () {});
-    });
-  }
-
+  var ua = navigator.userAgent || '';
+  var esAndroidTel = /android/i.test(ua) && /mobile/i.test(ua);       // las tabletas Android no dicen "Mobile"
+  var esIPhone = /iphone|ipod/i.test(ua);                               // iPad queda fuera
   var instalada = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
+  var esTelefono = esAndroidTel || esIPhone;
+  if (!esTelefono && !instalada) return;
+
+  // El manifest se agrega aquí (no en el HTML) para que Chrome de computadora no ofrezca instalar
+  if (!document.querySelector('link[rel="manifest"]')) {
+    var l = document.createElement('link'); l.rel = 'manifest'; l.href = '/manifest.webmanifest';
+    document.head.appendChild(l);
+  }
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', function () { navigator.serviceWorker.register('/sw.js').catch(function () {}); });
+  }
   if (instalada) return;
 
   var CLAVE = 'pwaAvisoOcultoHasta';
   function oculto() { try { return Date.now() < Number(localStorage.getItem(CLAVE) || 0); } catch (e) { return false; } }
   function ocultar(dias) { try { localStorage.setItem(CLAVE, String(Date.now() + dias * 864e5)); } catch (e) {} }
-
-  var ua = navigator.userAgent || '';
-  var esAndroid = /android/i.test(ua);
-  var esIOS = !esAndroid && (/iphone|ipad|ipod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1 && !/chrome|crios|edg/i.test(ua)));
-  var esCelular = esIOS || esAndroid;
 
   function tarjeta(htmlTexto, textoBoton, alInstalar) {
     if (document.getElementById('pwaAviso')) return;
@@ -40,7 +44,7 @@
     if (textoBoton) document.getElementById('pwaInstalar').onclick = function () { alInstalar(d); };
   }
 
-  // Android / Chrome / Edge
+  // Android (Chrome / Edge / Samsung Internet)
   var eventoInstalar = null;
   window.addEventListener('beforeinstallprompt', function (e) {
     e.preventDefault();
@@ -54,8 +58,8 @@
   });
   window.addEventListener('appinstalled', function () { var d = document.getElementById('pwaAviso'); if (d) d.remove(); ocultar(3650); });
 
-  // iPhone / iPad: Apple no deja mostrar un botón de instalar; se explica cómo hacerlo
-  if (esIOS && esCelular) {
+  // iPhone: Apple no deja mostrar un botón de instalar; se explica cómo hacerlo
+  if (esIPhone) {
     window.addEventListener('load', function () {
       if (oculto()) return;
       setTimeout(function () {

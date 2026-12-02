@@ -2618,6 +2618,8 @@ app.get('/api/corte/semana', auth, requireRole('recepcionista', 'admin', 'superv
       n.sin_usuario = !!u.sin_usuario;
       n.otra_sucursal = u.otra_sucursal || null;
       n.pagado = sum(pagos.filter(deEsta), p => p.cantidad);
+      // comisiones / bonos externos de esta persona (para editarlos o borrarlos desde la nómina)
+      n.externos = movs.filter(p => (p.tipo || 'Pagado') !== 'Pagado' && deEsta(p)).map(p => ({ id: p.id, fecha: p.fecha, tipo: p.tipo, cantidad: nz(p.cantidad) }));
       n.pendiente = r2(n.subtotal - n.pagado);
       return n;
     }).filter(n => !n.otra_sucursal || n.subtotal || n.pagado || n.comision_extra)

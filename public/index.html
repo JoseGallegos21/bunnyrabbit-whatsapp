@@ -1713,12 +1713,18 @@ function cxsCargar(){
         var pend = liquidado ? '<span class="cx-chip ce">✓ Pagado</span>' : (n.subtotal<=0.009 ? '<span style="color:#ccc">—</span>' : '<b style="color:#b25e00">'+cxMoney(n.pendiente)+'</b>');
         var tipoDef = n.rol==='recepcionista' ? 'Sueldo' : 'Comisión';
         var tipos=['Comisión','Sueldo','Bono Semanal','Bono Mensual','Propinas','Pagado'].map(function(t){ return '<option'+(t===tipoDef?' selected':'')+'>'+t+'</option>'; }).join('');
+        var ext = n.externos||[];
         var btnPagar = '<button class="cx-mini pay" onclick="cxsToggle(&quot;Pay&quot;,'+i+')">💵 Pagar</button> ';
         return '<tr><td><b>'+nombre+'</b><div style="font-size:11px;color:#8696a0">'+cxEsc(n.rol)+(n.otra_sucursal?' · <span style="color:#6a4bc4">de '+cxEsc(n.otra_sucursal)+'</span>':'')+(n.guardado?' · ajustado':'')+(n.sin_usuario?' · sin usuario en la app':'')+'</div></td>'+
-          '<td class="n">'+n.servicios+'</td><td class="n">'+cxMoney(n.comisiones)+'</td><td class="n">'+cxCero(n.propinas)+'</td>'+
+          '<td class="n">'+n.servicios+'</td><td class="n">'+cxMoney(n.comisiones)+((Number(n.comision_extra)||0)>0.009?'<div style="font-size:10px;color:#6a4bc4">+'+cxMoney(n.comision_extra)+' externo</div>':'')+'</td><td class="n">'+cxCero(n.propinas)+'</td>'+
           '<td class="n">'+cxCero(n.sueldo)+'</td><td class="n">'+cxCero(bonos)+(n.bono_es_auto?'<div style="font-size:10px;color:#2e7d32">tabla</div>':'')+(bonoExt>0.009?'<div style="font-size:10px;color:#6a4bc4">+'+cxMoney(bonoExt)+' externo</div>':'')+'</td><td class="n">'+(desc>0.009?'<span style="color:#c62828">-'+cxMoney(desc)+'</span>':cxCero(0))+'</td>'+
           '<td class="n"><b>'+cxMoney(n.subtotal)+'</b></td><td class="n">'+cxCero(n.pagado)+'</td><td class="n">'+pend+'</td>'+
-          '<td class="n" style="white-space:nowrap">'+btnPagar+(n.sin_usuario||n.otra_sucursal?'':'<button class="cx-mini" onclick="cxsToggle(&quot;Aj&quot;,'+i+')">Ajustar</button>')+'</td></tr>'+
+          '<td class="n" style="white-space:nowrap">'+btnPagar+(n.sin_usuario||n.otra_sucursal?'':'<button class="cx-mini" onclick="cxsToggle(&quot;Aj&quot;,'+i+')">Ajustar</button>')+(ext.length?' <button class="cx-mini" title="Editar o borrar comisiones y bonos externos" onclick="cxsToggle(&quot;Ex&quot;,'+i+')">✏️ Externos ('+ext.length+')</button>':'')+'</td></tr>'+
+          (ext.length?'<tr id="cxsEx'+i+'" class="cx-exp" style="display:none"><td colspan="11"><div class="cx-expbox">'+
+            '<div style="font-size:12px;color:#667781;margin-bottom:6px">Comisiones y bonos externos de <b>'+primer+'</b> en esta semana: corrígelos con ✏️ o bórralos con ✕. Cada cambio queda en la bitácora.</div>'+
+            ext.map(function(x){ return '<div style="display:flex;align-items:center;gap:10px;padding:6px 0;border-top:1px solid #eef0f2;font-size:13px"><span style="color:#8696a0;width:48px">'+cxEsc(String(x.fecha||'').slice(5,10))+'</span><span style="flex:1">'+cxEsc(x.tipo)+'</span><b>'+cxMoney(x.cantidad)+'</b>'+
+              '<button class="cx-mini" title="Editar" onclick="cxsEditarPago('+x.id+',&quot;cxsNEd'+x.id+'&quot;)">✏️ Editar</button><button class="cx-mini" title="Borrar" style="color:#c62828" onclick="cxsBorrarPago('+x.id+')">✕ Borrar</button></div><div id="cxsNEd'+x.id+'"></div>'; }).join('')+
+          '</div></td></tr>':'')+
           '<tr id="cxsPay'+i+'" class="cx-exp" style="display:none"><td colspan="11"><div class="cx-expbox">'+
             '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">'+
               '<span style="font-size:13px">Pago a <b>'+primer+'</b> · pendiente <b>'+cxMoney(n.pendiente)+'</b></span>'+
@@ -1880,9 +1886,8 @@ function cxsGuardarAjuste(i){
   .then(function(r){ if(r&&r.ok) cxsCargar(); else alert((r&&r.error)||'No se pudo guardar'); });
 }
 function cxsToggle(tipo,i){
-  var otro = tipo==='Pay' ? 'Aj' : 'Pay';
-  var r=document.getElementById('cxs'+tipo+i), o=document.getElementById('cxs'+otro+i);
-  if(o) o.style.display='none';
+  var r=document.getElementById('cxs'+tipo+i); if(!r) return;
+  ['Pay','Aj','Ex'].forEach(function(o){ var e=document.getElementById('cxs'+o+i); if(o!==tipo && e) e.style.display='none'; });
   r.style.display = r.style.display==='none' ? '' : 'none';
   if(tipo==='Pay' && r.style.display===''){ var c=document.getElementById('cxsPayCant'+i); if(c){ c.focus(); c.select(); } }
 }
@@ -1983,9 +1988,11 @@ function cxsResolverPersona(inp,boxId){
   else if(c.length>1){ alert('Hay '+c.length+' personas que se parecen a “'+nom+'”. Elige la correcta de la lista.'); inp.focus(); cxsSugerir(inp,boxId); return false; }
   return confirm('“'+nom+'” no está en la app. Se registrará solo con su nombre (sin usuario). ¿Continuar?') ? {id:null,nombre:nom} : false;
 }
-function cxsEditarPago(id){
-  var p=((cxsData&&cxsData.pagos)||[]).filter(function(x){ return x.id===id; })[0], cont=document.getElementById('cxsPEd'+id); if(!p||!cont) return;
+function cxsEditarPago(id,contId){
+  contId=contId||('cxsPEd'+id);
+  var p=((cxsData&&cxsData.pagos)||[]).filter(function(x){ return x.id===id; })[0], cont=document.getElementById(contId); if(!p||!cont) return;
   if(cont.innerHTML){ cont.innerHTML=''; return; }
+  ['cxsPEd'+id,'cxsNEd'+id].forEach(function(o){ var e=document.getElementById(o); if(o!==contId && e) e.innerHTML=''; });   // un solo editor abierto por movimiento
   if(!cxsExtCols) cxApi('/api/corte/colaboradores?todas=1'+cxNumQ()).then(function(r){ cxsExtCols=(r&&r.colaboradores)||[]; cxsExtConocidos=(r&&r.conocidos)||[]; });
   var tipos=['Comisión','Bono semanal','Bono mensual','Pagado'], t=p.tipo||'Pagado';
   cont.innerHTML='<div style="margin:6px 0 10px;padding:10px;border:1px solid #e3e6ea;border-radius:10px;background:#fafbfc;display:flex;gap:8px;flex-wrap:wrap;align-items:center">'+
@@ -1994,7 +2001,7 @@ function cxsEditarPago(id){
     '<select class="cx-in" id="cxsEdTipo'+id+'" onchange="document.getElementById(&quot;cxsEdMet'+id+'&quot;).style.display=this.value===&quot;Pagado&quot;?&quot;&quot;:&quot;none&quot;" style="flex:1 1 120px">'+tipos.map(function(x){ return '<option'+(x===t?' selected':'')+'>'+x+'</option>'; }).join('')+'</select>'+
     '<input class="cx-in" id="cxsEdCant'+id+'" type="number" inputmode="decimal" value="'+Number(p.cantidad)+'" style="width:100px">'+
     '<select class="cx-in" id="cxsEdMet'+id+'" style="'+(t==='Pagado'?'':'display:none')+'"><option'+(p.metodo==='Transferencia'?' selected':'')+'>Transferencia</option><option'+(p.metodo!=='Transferencia'?' selected':'')+'>Efectivo</option></select>'+
-    '<button class="cx-btn" onclick="cxsGuardarEdicion('+id+')">Guardar</button><button class="cx-mini" onclick="document.getElementById(&quot;cxsPEd'+id+'&quot;).innerHTML=&quot;&quot;">Cancelar</button></div>';
+    '<button class="cx-btn" onclick="cxsGuardarEdicion('+id+')">Guardar</button><button class="cx-mini" onclick="document.getElementById(&quot;'+contId+'&quot;).innerHTML=&quot;&quot;">Cancelar</button></div>';
 }
 function cxsGuardarEdicion(id){
   var inp=document.getElementById('cxsEdNom'+id), per=cxsResolverPersona(inp,'cxsEdSug'+id); if(per===false) return;

@@ -1668,6 +1668,13 @@ function cxsCargar(){
   cxApi('/api/corte/semana?desde='+cxsDesde+'&hasta='+cxsHasta+cxNumQ()).then(function(d){
     if(!d||!d.ok){ cxsData=null; document.getElementById('cxsKpis').innerHTML='<div class="cx-card" style="grid-column:1/-1;color:#c62828">'+cxEsc((d&&d.error)||'No se pudo cargar el corte semanal')+'</div>'; return; }
     cxsData=d; var t=d.totales, f=d.fijos;
+    var hT=document.getElementById('cxTitulo'), sg=d.bono_siguiente;
+    var bOld=document.getElementById('cxGrupoBono'); if(bOld) bOld.remove();
+    if(hT && d.grupo){ var bg=document.createElement('span'); bg.id='cxGrupoBono';
+      bg.title='Grupo de bonos de '+(d.sucursal||'la sucursal')+' según el acuerdo de bonos (tabulador por venta semanal)';
+      bg.style.cssText='display:inline-block;vertical-align:middle;margin-left:10px;padding:3px 10px;border-radius:999px;background:#e7f3ef;color:#0b5c4a;font-size:12px;font-weight:600;white-space:nowrap';
+      bg.textContent='Grupo '+d.grupo+' de bonos · '+(d.bono_sucursal>0?'bono '+cxMoney(d.bono_sucursal):'sin bono')+(sg?' · faltan '+cxMoney(sg.faltan)+' para '+cxMoney(sg.bono):' · nivel máximo');
+      hT.appendChild(bg); }
     document.getElementById('cxsKpis').innerHTML=
       cxKpi('tot','Total semana',t.total_semana,d.servicios.length+' servicio(s)')+
       cxKpi('tar','Total comisiones',t.comisiones,t.comision_extra>0.009?'incluye '+cxMoney(t.comision_extra)+' de comisión extra':'de las técnicas')+

@@ -385,7 +385,8 @@ async function bonoDeSucursal(sucursal, venta) {
   }
   const grupo = gr ? gr.grupo : 1;   // sin grupo asignado: grupo 1 (como hasta ahora)
   const br = await g1('SELECT bono FROM corte_bonos WHERE grupo=? AND venta_min<=? ORDER BY venta_min DESC LIMIT 1', [grupo, venta]);
-  return { grupo, bono: br ? nz(br.bono) : 0 };
+  const sig = await g1('SELECT venta_min, bono FROM corte_bonos WHERE grupo=? AND venta_min>? ORDER BY venta_min LIMIT 1', [grupo, venta]);
+  return { grupo, bono: br ? nz(br.bono) : 0, siguiente: sig ? { venta_min: nz(sig.venta_min), bono: nz(sig.bono), faltan: Math.round((nz(sig.venta_min) - nz(venta)) * 100) / 100 } : null };
 }
 // Efectivo que queda en caja en el periodo: efectivo cobrado - gastos en efectivo - pagos en efectivo.
 async function efectivoEnCaja(numero_id, desde, hasta) {
@@ -2553,7 +2554,7 @@ app.get('/api/corte/semana', auth, requireRole('recepcionista', 'admin', 'superv
 
     // Bono de la sucursal segun la venta del periodo (pestaña "Bonos" del Excel). Se le suma SOLO a la(s) recepcionista(s)
     // de la sucursal, como la fila "Bono Semanal" de Comisiones Externas. Si alguien lo fija a mano en "Ajustar", manda eso.
-    const { grupo, bono: bono_sucursal } = await bonoDeSucursal(sucursal, t.total_semana);
+    const { grupo, bono: bono_sucursal, siguiente: bono_siguiente } = await bonoDeSucursal(sucursal, t.total_semana);
 
     // Colaboradores: usuarios de la sucursal (tecnicas y recepcionistas) + quien tenga servicios en el periodo
     // + quien tenga comisiones externas / pagos aqui aunque sea de OTRA sucursal (se reconoce por nombre).
@@ -2650,7 +2651,7 @@ app.get('/api/corte/semana', auth, requireRole('recepcionista', 'admin', 'superv
       const sd = servicios.filter(s => String(s.fecha).slice(0, 10) === f);
       por_dia.push({ fecha: f, dia: DIAS_ES[d.getUTCDay()], efectivo: sum(sd, s => s.pago_efectivo), tarjeta: sum(sd, s => s.pago_tarjeta), transferencias: sum(sd, s => s.pago_transfer), vendido: sum(sd, s => s.precio) });
     }
-    res.json({ ok: true, desde, hasta, numero_id, sucursal, grupo, bono_sucursal, tasa_banco, totales: t, fijos, nomina, por_dia, servicios, egresos, pagos: movs, material: resumenMaterial(servicios) });
+    res.json({ ok: true, desde, hasta, numero_id, sucursal, grupo, bono_sucursal, bono_siguiente, tasa_banco, totales: t, fijos, nomina, por_dia, servicios, egresos, pagos: movs, material: resumenMaterial(servicios) });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 

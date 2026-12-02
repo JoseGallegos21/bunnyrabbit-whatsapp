@@ -238,3 +238,10 @@ node index.js         # usa PORT/HOST del .env; crea whatsapp.db si no existe
 ```
 
 El webhook requiere una URL pública (nginx/HTTPS); en local se prueban los endpoints REST directamente.
+
+## App instalable (PWA) — desde 2 dic 2026
+- Se instala desde el navegador: Android/Chrome muestra «Instalar»; iPhone/iPad = Safari → Compartir → «Agregar a inicio».
+- Archivos en `public/`: `manifest.webmanifest`, `sw.js`, `pwa.js` (registro + aviso «Instala la app», «Ahora no» lo oculta 7 días), `offline.html`, `icons/` (ícono provisional del conejo; se reemplaza con el logo oficial regenerando los 5 PNG con los mismos nombres).
+- Las 4 páginas (`index`, `admin`, `supervisor`, `tecnica`) llevan las etiquetas del manifest/ícono justo después del `viewport`.
+- `sw.js` NO guarda páginas ni API en caché (todo va a la red); solo sirve `offline.html` si no hay internet. Si se cambia `sw.js`, subir el nombre de `CACHE`.
+- Siguiente fase: notificaciones push (citas del día / «marca quién vino») — requiere llaves VAPID y endpoint de suscripción.

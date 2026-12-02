@@ -1,5 +1,14 @@
 # Changelog — BunnyRabbit
 
+## v1.18.0 — Bonos automáticos con los Acuerdos 2025, editar movimientos y "¿quién es?" (rama `feature/cortes`, 2 dic 2026)
+
+### Nuevo
+- **Tabulador completo de Bonos Semanales para Encargados** (Acuerdos 2025 HRD, vigente desde 3 feb 2025): grupo 1 desde $30,000 y grupo 2 desde $25,000, 9 niveles cada uno ($1,000 a $5,000). Se agregan solos los niveles que faltaban del grupo 2 (40k–70k) sin pisar montos existentes (`TAB_BONOS_2025`).
+- **Grupo de cada sucursal** (`GRUPOS_SUCURSAL_2025` → `corte_sucursal_grupo`): G1 = CL Insurgentes, Roma, Satélite, La Joya, San Rafael, Valle, HV Polanco, Sinaloa, Av. Toluca, Renuevat Satélite, Roma, Simoné Real Coyoacán; G2 = CL Cafetales, Mario Colín, Lindavista, Coyoacán, Simoné La Virgen, Xola. `bonoDeSucursal()` reconoce el nombre aunque varíe ("CL Valle", "Caralinda Studio Valle", "HV Avenida Toluca"…) con `_normSucursal()`. Venta arriba del último nivel = bono máximo ($5,000); abajo del primero = $0.
+- **Editar movimientos de Pagos** (✏️ junto al ✕): persona, tipo (Comisión / Bono semanal / Bono mensual / Pagado), cantidad y método. `POST /api/corte/pagos/:id/editar` respeta el candado de efectivo (sin contar el mismo pago) y deja en la bitácora el antes y después (riesgo 2).
+- **"¿Quién es?"**: al escribir un nombre (alta o edición) salen sugerencias de usuarias de todas las sucursales y de personas sin usuario que ya aparecen en servicios/pagos (`GET /api/corte/colaboradores?todas=1` → `conocidos`). Busca por palabras, sin acentos, nombres incompletos y errores de 1–2 letras. Al registrar: si hay una sola parecida pregunta "¿Es …?", si hay varias pide elegir, y si no hay ninguna avisa que se guardará sin usuario.
+- `colaboradoraDePago()` y `_tipoPago()` compartidos por alta y edición.
+
 ## v1.17.0 — Bono semanal y bono mensual en «Comisión o bono externo» (rama `feature/cortes`, 2 dic 2026)
 
 ### Nuevo

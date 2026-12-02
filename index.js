@@ -50,6 +50,16 @@ const upload = multer({
 });
 
 
+// Acuerdos 2025 (HRD): tabulador de bonos semanales para encargados [venta_min, venta_max, bono] y grupo de cada sucursal.
+const TAB_BONOS_2025 = {
+  1: [[30000,35000,1000],[35000,40000,1250],[40000,45000,2000],[45000,50000,2250],[50000,55000,3000],[55000,60000,3250],[60000,65000,4000],[65000,70000,4250],[70000,75000,5000]],
+  2: [[25000,30000,1000],[30000,35000,1250],[35000,40000,2000],[40000,45000,2250],[45000,50000,3000],[50000,55000,3250],[55000,60000,4000],[60000,65000,4250],[65000,70000,5000]]
+};
+const GRUPOS_SUCURSAL_2025 = {
+  1: ['Caralinda Insurgentes', 'Caralinda Roma', 'Caralinda Satélite', 'Caralinda La Joya', 'Caralinda San Rafael', 'Caralinda Valle',
+      'HV Polanco', 'HV Sinaloa', 'HV Av. Toluca', 'Renuevat Satélite', 'Renuevat Roma', 'Simoné Real Coyoacán'],
+  2: ['Caralinda Cafetales', 'Caralinda Mario Colín', 'Caralinda Lindavista', 'Caralinda Coyoacán', 'Simoné La Virgen', 'Simoné Xola']
+};
 const db = new sqlite3.Database('./whatsapp.db');
 
 db.serialize(() => {
@@ -315,13 +325,19 @@ function seedCorteDefaults() {
   db.get('SELECT COUNT(*) n FROM corte_bonos', (e, r) => {
     if (!e && r && r.n === 0) {
       const g1 = [[30000,35000,1000],[35000,40000,1250],[40000,45000,2000],[45000,50000,2250],[50000,55000,3000],[55000,60000,3250],[60000,65000,4000],[65000,70000,4250],[70000,75000,5000]];
-      const g2 = [[25000,30000,1000],[30000,35000,1250],[35000,40000,2000]];
+      const g2 = TAB_BONOS_2025[2];
       g1.forEach(b => db.run('INSERT INTO corte_bonos (grupo,venta_min,venta_max,bono) VALUES (1,?,?,?)', b));
       g2.forEach(b => db.run('INSERT INTO corte_bonos (grupo,venta_min,venta_max,bono) VALUES (2,?,?,?)', b));
       console.log('[CORTE] tabla de bonos sembrada');
     }
   });
   db.run("INSERT OR IGNORE INTO corte_sucursal_grupo (sucursal, grupo) VALUES ('Caralinda San Rafael', 1)");
+  // v1.18: tabulador completo de "Bonos Semanales para Encargados" y grupo de cada sucursal (Acuerdos 2025, vigente desde 3 feb 2025).
+  // Solo agrega lo que falte (no pisa montos ni grupos que alguien ya haya cambiado).
+  [1, 2].forEach(g => TAB_BONOS_2025[g].forEach(([min, max, bono]) =>
+    db.run('INSERT INTO corte_bonos (grupo, venta_min, venta_max, bono) SELECT ?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM corte_bonos WHERE grupo=? AND venta_min=?)', [g, min, max, bono, g, min])));
+  Object.entries(GRUPOS_SUCURSAL_2025).forEach(([g, lista]) => lista.forEach(suc =>
+    db.run('INSERT OR IGNORE INTO corte_sucursal_grupo (sucursal, grupo) VALUES (?, ?)', [suc, Number(g)])));
   // Productos que no pagan comision (como en el Excel: la pomada sale con $0)
   db.run("INSERT INTO corte_tasas (sucursal, tipo_servicio, tasa) SELECT NULL, 'servicio:pomada', 0 WHERE NOT EXISTS (SELECT 1 FROM corte_tasas WHERE tipo_servicio='servicio:pomada')");
   // Remocion en San Rafael: 50% para la tecnica (pedido 1-dic-2026). Aplica a "Remoción", "Remoción láser", etc.
@@ -353,12 +369,21 @@ function tasaComision(tipoServicio, sucursal, servicio) {
 }
 // Nombre normalizado para reconocer a una colaboradora aunque este en otra sucursal o venga del Excel
 // ("Belem Ramírez A" = "belem ramirez a").
+// Nombre de sucursal comparable: sin acentos/mayúsculas, "CL" = Caralinda, "Avenida" = "Av", sin "Studio"/"del"/"de".
+function _normSucursal(s) {
+  return _normNombre(s).replace(/^cl /, 'caralinda ').replace(/\bavenida\b/g, 'av').replace(/\b(studio|del|de|la sucursal)\b/g, ' ').replace(/\s+/g, ' ').trim();
+}
 function _normNombre(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim(); }
 // Bono semanal de la sucursal segun su venta (pestaña "Bonos" del Excel: grupo de la sucursal + rango de venta).
 async function bonoDeSucursal(sucursal, venta) {
   const g1 = (sql, p) => new Promise(r => db.get(sql, p, (e, x) => r(x || null)));
-  const gr = await g1('SELECT grupo FROM corte_sucursal_grupo WHERE sucursal=?', [sucursal]);
-  const grupo = gr ? gr.grupo : 1;
+  let gr = await g1('SELECT grupo FROM corte_sucursal_grupo WHERE sucursal=?', [sucursal]);
+  if (!gr) {   // el nombre en la app puede variar ("CL Valle", "Caralinda Studio Valle"…): se compara normalizado
+    const ns = _normSucursal(sucursal);
+    const todas = await new Promise(r => db.all('SELECT sucursal, grupo FROM corte_sucursal_grupo', [], (e, x) => r(x || [])));
+    gr = todas.find(x => _normSucursal(x.sucursal) === ns) || null;
+  }
+  const grupo = gr ? gr.grupo : 1;   // sin grupo asignado: grupo 1 (como hasta ahora)
   const br = await g1('SELECT bono FROM corte_bonos WHERE grupo=? AND venta_min<=? ORDER BY venta_min DESC LIMIT 1', [grupo, venta]);
   return { grupo, bono: br ? nz(br.bono) : 0 };
 }
@@ -2721,6 +2746,28 @@ app.post('/api/corte/fijos', auth, requireRole('recepcionista', 'admin', 'superv
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 
+// Colaboradora de un movimiento de "Pagos": por id (de esta u otra sucursal) o por nombre (app o Excel); si no existe, por nombre.
+async function colaboradoraDePago(b, numero_id, sucursal) {
+  let u = b.colaborador_id ? await colaboradorDelNumero(b.colaborador_id, numero_id, sucursal) : null;
+  let otra = null;
+  if (!u && b.colaborador_id) {
+    const x = await new Promise(r => db.get("SELECT id, nombre, sucursal FROM usuarios WHERE id=? AND rol IN ('tecnica','recepcionista','supervisor')", [b.colaborador_id], (e, y) => r(y)));
+    if (x) { u = { id: x.id, nombre: x.nombre }; if (x.sucursal && x.sucursal !== sucursal) otra = x.sucursal; }
+  }
+  if (!u && !b.colaborador_id && b.colaborador_nombre) {
+    const nn = _normNombre(b.colaborador_nombre);
+    const us = await new Promise(r => db.all("SELECT id, nombre, nombre_corte, sucursal FROM usuarios WHERE rol IN ('tecnica','recepcionista','supervisor')", [], (e, y) => r(y || [])));
+    const x = us.find(v => _normNombre(v.nombre) === nn || (v.nombre_corte && _normNombre(v.nombre_corte) === nn));
+    if (x) { u = { id: x.id, nombre: x.nombre }; if (x.sucursal && x.sucursal !== sucursal) otra = x.sucursal; }
+    else if (nn.length >= 3) u = { id: null, nombre: String(b.colaborador_nombre).trim().replace(/\s+/g, ' ').slice(0, 80) };   // sin usuario en la app: se lleva por nombre
+  }
+  return { u, otra };
+}
+function _tipoPago(t) {
+  const s = String(t || '');
+  return /^comisi/i.test(s) ? 'Comisión' : /^bono\s*sem/i.test(s) ? 'Bono semanal' : /^bono\s*men/i.test(s) ? 'Bono mensual' : 'Pagado';
+}
+
 // Registrar / borrar pagos a colaboradores
 app.post('/api/corte/pagos', auth, requireRole('recepcionista', 'admin', 'supervisor'), async (req, res) => {
   try {
@@ -2733,19 +2780,7 @@ app.post('/api/corte/pagos', auth, requireRole('recepcionista', 'admin', 'superv
     const tipo = /^comisi/i.test(tRaw) ? 'Comisión' : /^bono\s*sem/i.test(tRaw) ? 'Bono semanal' : /^bono\s*men/i.test(tRaw) ? 'Bono mensual' : 'Pagado';
     const metodo = tipo === 'Pagado' ? (b.metodo === 'Transferencia' ? 'Transferencia' : 'Efectivo') : '—';
     // La colaboradora puede ser de ESTA o de OTRA sucursal: se reconoce por id o por nombre (nombre en la app o nombre del Excel).
-    let u = b.colaborador_id ? await colaboradorDelNumero(b.colaborador_id, numero_id, sucursal) : null;
-    let otra = null;
-    if (!u && b.colaborador_id) {
-      const x = await new Promise(r => db.get("SELECT id, nombre, sucursal FROM usuarios WHERE id=? AND rol IN ('tecnica','recepcionista','supervisor')", [b.colaborador_id], (e, y) => r(y)));
-      if (x) { u = { id: x.id, nombre: x.nombre }; if (x.sucursal && x.sucursal !== sucursal) otra = x.sucursal; }
-    }
-    if (!u && !b.colaborador_id && b.colaborador_nombre) {
-      const nn = _normNombre(b.colaborador_nombre);
-      const us = await new Promise(r => db.all("SELECT id, nombre, nombre_corte, sucursal FROM usuarios WHERE rol IN ('tecnica','recepcionista','supervisor')", [], (e, y) => r(y || [])));
-      const x = us.find(v => _normNombre(v.nombre) === nn || (v.nombre_corte && _normNombre(v.nombre_corte) === nn));
-      if (x) { u = { id: x.id, nombre: x.nombre }; if (x.sucursal && x.sucursal !== sucursal) otra = x.sucursal; }
-      else if (nn.length >= 3) u = { id: null, nombre: String(b.colaborador_nombre).trim().replace(/\s+/g, ' ').slice(0, 80) };   // sin usuario en la app: se lleva por nombre
-    }
+    const { u, otra } = await colaboradoraDePago(b, numero_id, sucursal);
     if (!u) return res.status(400).json({ error: 'Escribe el nombre de la colaboradora' });
     const cantidad = Math.round(nz(b.cantidad) * 100) / 100;
     if (cantidad <= 0) return res.status(400).json({ error: 'Cantidad inválida' });
@@ -2770,6 +2805,50 @@ app.post('/api/corte/pagos', auth, requireRole('recepcionista', 'admin', 'superv
       });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
+// Editar un movimiento de "Pagos" (comisión, bono o pago): colaboradora, tipo, cantidad y método. Queda en la bitácora.
+app.post('/api/corte/pagos/:id/editar', auth, requireRole('recepcionista', 'admin', 'supervisor'), async (req, res) => {
+  try {
+    const b = req.body || {};
+    const soloSuyo = req.user.rol === 'recepcionista';
+    const ant = await new Promise(r => db.get('SELECT * FROM corte_pagos WHERE id=? AND COALESCE(anulado,0)=0' + (soloSuyo ? ' AND numero_id=?' : ''), soloSuyo ? [req.params.id, req.user.numero_id] : [req.params.id], (e, x) => r(x)));
+    if (!ant) return res.status(404).json({ error: 'Ese movimiento ya no existe' });
+    const tipo = b.tipo ? _tipoPago(b.tipo) : (ant.tipo || 'Pagado');
+    const metodo = tipo === 'Pagado' ? ((b.metodo || ant.metodo) === 'Transferencia' ? 'Transferencia' : 'Efectivo') : '—';
+    const cantidad = b.cantidad !== undefined ? Math.round(nz(b.cantidad) * 100) / 100 : nz(ant.cantidad);
+    if (cantidad <= 0) return res.status(400).json({ error: 'Cantidad inválida' });
+    let colId = ant.colaborador_id, colNom = ant.colaborador_nombre, otra = null;
+    const cambiaNombre = b.colaborador_id ? Number(b.colaborador_id) !== Number(ant.colaborador_id) : (b.colaborador_nombre && _normNombre(b.colaborador_nombre) !== _normNombre(ant.colaborador_nombre));
+    if (cambiaNombre) {
+      const r = await colaboradoraDePago(b, ant.numero_id, ant.sucursal);
+      if (!r.u) return res.status(400).json({ error: 'Escribe el nombre de la colaboradora' });
+      colId = r.u.id; colNom = r.u.nombre; otra = r.otra;
+    }
+    // Candado de efectivo: si queda como pago en efectivo, no puede pasar de lo que hay en caja (sin contar este mismo pago)
+    if (tipo === 'Pagado' && metodo === 'Efectivo') {
+      const per = semanaDe(ant.fecha);
+      const libera = (ant.tipo || 'Pagado') === 'Pagado' && (ant.metodo || 'Efectivo') === 'Efectivo' ? nz(ant.cantidad) : 0;
+      const caja = (await efectivoEnCaja(ant.numero_id, per.desde, per.hasta)) + libera;
+      if (cantidad > caja + 0.005) return res.status(400).json({ ok: false, sin_efectivo: true, efectivo_disponible: Math.max(0, caja),
+        error: caja > 0.005 ? `No alcanza el efectivo: en caja quedan ${_audM(caja)} esta semana.` : 'Ya no hay efectivo en caja esta semana: déjalo como transferencia.' });
+    }
+    const notas = cambiaNombre ? (otra ? 'De ' + otra : null) : ant.notas;
+    db.run("UPDATE corte_pagos SET colaborador_id=?, colaborador_nombre=?, cantidad=?, tipo=?, metodo=?, notas=?, sheet_estado='pendiente' WHERE id=?",
+      [colId, colNom, cantidad, tipo, metodo, notas, ant.id], function (e) {
+        if (e) return res.status(500).json({ error: e.message });
+        res.json({ ok: true, id: ant.id });
+        const cambios = [];
+        if (cambiaNombre) cambios.push(`colaboradora ${_audPrim(ant.colaborador_nombre)} → ${_audPrim(colNom)}`);
+        if ((ant.tipo || 'Pagado') !== tipo) cambios.push(`tipo ${ant.tipo || 'Pagado'} → ${tipo}`);
+        if (Math.abs(nz(ant.cantidad) - cantidad) > 0.005) cambios.push(`${_audM(ant.cantidad)} → ${_audM(cantidad)}`);
+        if (tipo === 'Pagado' && (ant.metodo || 'Efectivo') !== metodo) cambios.push(`${ant.metodo || 'Efectivo'} → ${metodo}`);
+        auditarCorte(req, { sucursal: ant.sucursal, numero_id: ant.numero_id, accion: 'editar', entidad: 'pago', entidad_id: ant.id, riesgo: 2,
+          antes: { colaborador: ant.colaborador_nombre, cantidad: nz(ant.cantidad), tipo: ant.tipo, metodo: ant.metodo },
+          despues: { colaborador: colNom, cantidad, tipo, metodo },
+          resumen: `Editó ${(ant.tipo || 'Pagado').toLowerCase()} de ${_audPrim(ant.colaborador_nombre)} del ${String(ant.fecha).slice(0, 10)}: ` + (cambios.join(', ') || 'sin cambios') });
+        programarSyncCorte();
+      });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
 app.post('/api/corte/pagos/:id/borrar', auth, requireRole('recepcionista', 'admin', 'supervisor'), async (req, res) => {
   const soloSuyo = req.user.rol === 'recepcionista';
   const ant = await new Promise(r => db.get('SELECT * FROM corte_pagos WHERE id=? AND COALESCE(anulado,0)=0' + (soloSuyo ? ' AND numero_id=?' : ''), soloSuyo ? [req.params.id, req.user.numero_id] : [req.params.id], (e, x) => r(x)));
@@ -2788,8 +2867,15 @@ app.post('/api/corte/pagos/:id/borrar', auth, requireRole('recepcionista', 'admi
 // Colaboradoras de la sucursal (para que la recepcionista capture un servicio a nombre de una tecnica)
 app.get('/api/corte/colaboradores', auth, requireRole('recepcionista', 'admin', 'supervisor'), async (req, res) => {
   const { numero_id, sucursal } = await numeroCorte(req);
-  if (req.query.todas) return db.all("SELECT id, nombre, nombre_corte, rol, sucursal FROM usuarios WHERE rol IN ('tecnica','recepcionista') ORDER BY (sucursal=?) DESC, sucursal, nombre",
-    [sucursal || ''], (e, rows) => e ? res.status(500).json({ error: e.message }) : res.json({ ok: true, sucursal, colaboradores: rows || [] }));
+  if (req.query.todas) {
+    const rows = await _dbAll("SELECT id, nombre, nombre_corte, rol, sucursal FROM usuarios WHERE rol IN ('tecnica','recepcionista') ORDER BY (sucursal=?) DESC, sucursal, nombre", [sucursal || '']);
+    // Personas sin usuario que ya aparecen por nombre en servicios o pagos (Excel / registradas a mano), para sugerirlas
+    const sinU = await _dbAll("SELECT nombre, sucursal, MAX(f) ultima FROM (SELECT TRIM(tecnica_nombre) nombre, sucursal, fecha f FROM servicios WHERE tecnica_id IS NULL AND anulado=0 AND TRIM(COALESCE(tecnica_nombre,''))<>'' UNION ALL SELECT TRIM(colaborador_nombre), sucursal, fecha FROM corte_pagos WHERE colaborador_id IS NULL AND COALESCE(anulado,0)=0 AND TRIM(COALESCE(colaborador_nombre,''))<>'') GROUP BY nombre COLLATE NOCASE ORDER BY ultima DESC", []);
+    const yaEstan = new Set(); rows.forEach(u => [u.nombre, u.nombre_corte].forEach(x => x && yaEstan.add(_normNombre(x))));
+    const conocidos = []; const vistos = new Set();
+    sinU.forEach(x => { const nn = _normNombre(x.nombre); if (nn.length >= 3 && !yaEstan.has(nn) && !vistos.has(nn)) { vistos.add(nn); conocidos.push({ id: null, nombre: x.nombre, sucursal: x.sucursal, sin_usuario: true }); } });
+    return res.json({ ok: true, sucursal, colaboradores: rows, conocidos });
+  }
   db.all("SELECT id, nombre, rol FROM usuarios WHERE (numero_id=? OR sucursal=?) AND rol IN ('tecnica','recepcionista') ORDER BY CASE rol WHEN 'tecnica' THEN 0 ELSE 1 END, nombre",
     [numero_id, sucursal], (e, rows) => e ? res.status(500).json({ error: e.message }) : res.json({ ok: true, colaboradores: rows || [] }));
 });

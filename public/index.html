@@ -1735,13 +1735,13 @@ function cxsCargar(){
       '<div style="margin-top:10px">'+cxLin('Efectivo cobrado',t.efectivo)+cxLin('− Gastos en efectivo',-t.gastos_efectivo)+cxLin('− Pagos en efectivo',-t.pagos_efectivo)+cxLin('= Sobrante de efectivo',t.sobrante_efectivo,true)+'</div>';
     var pg=d.pagos;
     document.getElementById('cxsPagos').innerHTML = (pg.length ?
-      pg.map(function(p){ var de=/^De /.test(p.notas||'')?' · '+cxEsc(p.notas):''; return '<div class="cx-linea"><span>'+cxEsc((p.fecha||'').slice(5,10))+' · <b>'+cxEsc(String(p.colaborador_nombre||'').split(/\s+/).slice(0,2).join(' '))+'</b> <span style="color:#8696a0;font-size:11px">· '+cxEsc(p.tipo||'')+(p.tipo&&p.tipo!=='Pagado'?'':' · '+cxEsc(p.metodo||''))+de+'</span></span><span>'+cxMoney(p.cantidad)+' <button onclick="cxsBorrarPago('+p.id+')" title="Borrar" style="border:none;background:none;color:#c62828;cursor:pointer;font-size:14px">✕</button></span></div>'; }).join('')+
+      pg.map(function(p){ var de=/^De /.test(p.notas||'')?' · '+cxEsc(p.notas):''; return '<div class="cx-linea"><span>'+cxEsc((p.fecha||'').slice(5,10))+' · <b>'+cxEsc(String(p.colaborador_nombre||'').split(/\s+/).slice(0,2).join(' '))+'</b> <span style="color:#8696a0;font-size:11px">· '+cxEsc(p.tipo||'')+(p.tipo&&p.tipo!=='Pagado'?'':' · '+cxEsc(p.metodo||''))+de+'</span></span><span>'+cxMoney(p.cantidad)+' <button onclick="cxsEditarPago('+p.id+')" title="Editar" style="border:none;background:none;cursor:pointer;font-size:13px;padding:0 4px">✏️</button><button onclick="cxsBorrarPago('+p.id+')" title="Borrar" style="border:none;background:none;color:#c62828;cursor:pointer;font-size:14px">✕</button></span></div><div id="cxsPEd'+p.id+'"></div>'; }).join('')+
       cxLin('Total pagado',t.pagado,true)+((t.comision_extra>0.009||t.bono_ext>0.009)?'<div style="font-size:11px;color:#8696a0;margin-top:6px">Los movimientos tipo “Comisión”, “Bono semanal” y “Bono mensual” no son dinero entregado: se suman a la nómina del colaborador (comisiones o bonos).</div>':'') : '<p style="color:#999;font-size:13px;margin:0">Aún no hay pagos registrados. Usa “Pagar” en la nómina.</p>')+
       '<div style="margin-top:12px"><button class="cx-mini" onclick="cxsExtToggle()">＋ Comisión o bono externo</button></div>'+
       '<div id="cxsExt" style="display:none;margin-top:10px;padding:10px;border:1px solid #e3e6ea;border-radius:10px;background:#fafbfc">'+
         '<div style="font-size:12px;color:#667781;margin-bottom:8px">Para una colaboradora de <b>esta u otra sucursal</b>: escríbela por su nombre. Se suma a su nómina de esta semana.</div>'+
         '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">'+
-          '<input class="cx-in" id="cxsExtNom" list="cxsExtLista" placeholder="Nombre de la colaboradora" style="flex:2 1 200px" autocomplete="off"><datalist id="cxsExtLista"></datalist>'+
+          '<div style="position:relative;flex:2 1 200px"><input class="cx-in" id="cxsExtNom" placeholder="Nombre de la colaboradora" style="width:100%;box-sizing:border-box" autocomplete="off" oninput="cxsSugerir(this,&quot;cxsExtSug&quot;)" onfocus="cxsSugerir(this,&quot;cxsExtSug&quot;)"><div id="cxsExtSug" class="cxs-sug"></div></div>'+
           '<select class="cx-in" id="cxsExtTipo" onchange="cxsExtTipoCambio()" style="flex:1 1 120px"><option value="Comisión">Comisión</option><option value="Bono semanal">Bono semanal</option><option value="Bono mensual">Bono mensual</option><option value="Pagado">Pagado</option></select>'+
           '<input class="cx-in" id="cxsExtCant" type="number" inputmode="decimal" placeholder="Cantidad" style="width:110px">'+
           '<select class="cx-in" id="cxsExtMet" style="display:none"><option>Transferencia</option><option>Efectivo</option></select>'+
@@ -1894,7 +1894,7 @@ function cxsExtToggle(){
   var b=document.getElementById('cxsExt'); b.style.display = b.style.display==='none' ? '' : 'none';
   if(b.style.display==='' && !cxsExtCols) cxApi('/api/corte/colaboradores?todas=1'+cxNumQ()).then(function(r){
     cxsExtCols=(r&&r.colaboradores)||[];
-    document.getElementById('cxsExtLista').innerHTML=cxsExtCols.map(function(c){ return '<option value="'+cxEsc(c.nombre)+'">'+cxEsc((c.sucursal||'')+(c.nombre_corte?' · '+c.nombre_corte:''))+'</option>'; }).join('');
+    cxsExtConocidos=(r&&r.conocidos)||[];
   });
   cxsExtTipoCambio();
 }
@@ -1910,10 +1910,84 @@ function cxsExtGuardar(){
   if(cant<=0){ alert('Pon la cantidad'); return; }
   var caja=Number(cxsData.totales.sobrante_efectivo)||0;
   if(tipo==='Pagado' && met==='Efectivo' && cant>caja+0.005){ alert(caja>0.005 ? 'No alcanza el efectivo: en caja quedan '+cxMoney(caja)+' esta semana.' : 'Ya no hay efectivo en caja esta semana: paga por transferencia.'); return; }
-  var c=(cxsExtCols||[]).find(function(x){ return cxsNorm(x.nombre)===cxsNorm(nom) || (x.nombre_corte && cxsNorm(x.nombre_corte)===cxsNorm(nom)); });
+  var c=cxsResolverPersona(document.getElementById('cxsExtNom'),'cxsExtSug'); if(c===false) return;
   var fecha = (cxYmd(new Date())>=cxsDesde && cxYmd(new Date())<=cxsHasta) ? cxYmd(new Date()) : cxsHasta;
   cxApi('/api/corte/pagos',{method:'POST',body:JSON.stringify({colaborador_id:c?c.id:undefined,colaborador_nombre:c?c.nombre:nom,cantidad:cant,tipo:tipo,metodo:met,fecha:fecha,desde:cxsDesde,hasta:cxsHasta,numero_id:numActivo()||undefined})})
   .then(function(r){ if(r&&r.ok) cxsCargar(); else alert((r&&r.error)||'No se pudo registrar'); });
+}
+// ---- v1.18: sugerencias de "quién puede ser" + editar movimientos de Pagos ----
+var cxsExtConocidos=[], cxsSugLista={};
+function cxsTok(x){ return cxsNorm(x).replace(/[^a-z0-9 ]/g,' ').split(/\s+/).filter(Boolean); }
+function cxsLev(a,b){ if(Math.abs(a.length-b.length)>2) return 9; var d=[],i,j; for(i=0;i<=a.length;i++){ d[i]=[i]; } for(j=1;j<=b.length;j++) d[0][j]=j;
+  for(i=1;i<=a.length;i++) for(j=1;j<=b.length;j++) d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]===b[j-1]?0:1)); return d[a.length][b.length]; }
+function cxsPersonas(){ return (cxsExtCols||[]).map(function(c){ return {id:c.id,nombre:c.nombre,nombre_corte:c.nombre_corte,rol:c.rol,sucursal:c.sucursal}; })
+  .concat((cxsExtConocidos||[]).map(function(c){ return {id:null,nombre:c.nombre,sucursal:c.sucursal,sin_usuario:true}; })); }
+// Candidatas: cada palabra escrita debe parecerse a una palabra del nombre (igual, empieza igual o con 1-2 letras distintas)
+function cxsCandidatos(q){
+  var qt=cxsTok(q); if(!qt.length || String(q||'').trim().length<2) return [];
+  var suc=cxsData&&cxsData.sucursal;
+  return cxsPersonas().map(function(p){
+    var best=0;
+    [p.nombre,p.nombre_corte].forEach(function(n){ if(!n) return; var ct=cxsTok(n), pts=0, ok=true;
+      qt.forEach(function(w){ var m=0; ct.forEach(function(c){
+          if(c===w) m=Math.max(m,3);
+          else if(c.indexOf(w)===0) m=Math.max(m,2);
+          else if(w.length>=4 && cxsLev(w,c)<=(w.length>=7?2:1)) m=Math.max(m,1); });
+        if(!m) ok=false; pts+=m; });
+      if(ok) best=Math.max(best,pts); });
+    return best?{p:p,s:best+(p.sucursal===suc?0.5:0)+(p.sin_usuario?0:0.25)}:null;
+  }).filter(Boolean).sort(function(a,b){ return b.s-a.s; }).slice(0,6).map(function(x){ return x.p; });
+}
+function cxsEstilosSug(){ if(document.getElementById('cxsSugCss')) return; var st=document.createElement('style'); st.id='cxsSugCss';
+  st.textContent='.cxs-sug{position:absolute;left:0;right:0;top:100%;z-index:50;background:#fff;border:1px solid #d6dbe0;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.12);margin-top:4px;display:none;overflow:hidden}'+
+  '.cxs-sug div.op{padding:8px 10px;cursor:pointer;font-size:13px;border-bottom:1px solid #f0f2f4;color:#111b21}.cxs-sug div.op:hover{background:#eef7f4}'+
+  '.cxs-sug .t{font-size:11px;color:#8696a0}.cxs-sug .hd{padding:6px 10px;font-size:11px;color:#667781;background:#f7f9fa}';
+  document.head.appendChild(st); }
+function cxsSugerir(inp,boxId){
+  cxsEstilosSug(); if(inp.dataset.selNombre!==inp.value){ delete inp.dataset.selId; delete inp.dataset.selNombre; }
+  var box=document.getElementById(boxId); if(!box) return;
+  var c=cxsCandidatos(inp.value); cxsSugLista[boxId]=c;
+  if(!c.length || inp.dataset.selNombre===inp.value){ box.style.display='none'; box.innerHTML=''; return; }
+  box.innerHTML='<div class="hd">¿Quién es? Toca a la persona correcta</div>'+c.map(function(p,i){
+    return '<div class="op" onmousedown="event.preventDefault();cxsElegir(&quot;'+inp.id+'&quot;,&quot;'+boxId+'&quot;,'+i+')"><b>'+cxEsc(p.nombre)+'</b>'+
+      '<div class="t">'+(p.sin_usuario?'sin usuario en la app':cxEsc(p.rol||''))+(p.sucursal?' · '+cxEsc(p.sucursal):'')+(p.nombre_corte&&cxsNorm(p.nombre_corte)!==cxsNorm(p.nombre)?' · en el Excel: '+cxEsc(p.nombre_corte):'')+'</div></div>'; }).join('');
+  box.style.display='block';
+  if(!inp._cxsBlur){ inp._cxsBlur=true; inp.addEventListener('blur',function(){ setTimeout(function(){ box.style.display='none'; },150); }); }
+}
+function cxsElegir(inpId,boxId,i){
+  var p=(cxsSugLista[boxId]||[])[i], inp=document.getElementById(inpId); if(!p||!inp) return;
+  inp.value=p.nombre; inp.dataset.selNombre=p.nombre; inp.dataset.selId=p.id==null?'':String(p.id);
+  document.getElementById(boxId).style.display='none';
+}
+// Devuelve {id,nombre} de la persona, o false si hay que elegir de la lista / se canceló
+function cxsResolverPersona(inp,boxId){
+  var nom=(inp.value||'').trim(); if(nom.length<3){ alert('Escribe el nombre de la colaboradora'); return false; }
+  if(inp.dataset.selNombre===nom) return {id:inp.dataset.selId?Number(inp.dataset.selId):null,nombre:nom};
+  var exacta=cxsPersonas().filter(function(p){ return cxsNorm(p.nombre)===cxsNorm(nom) || (p.nombre_corte && cxsNorm(p.nombre_corte)===cxsNorm(nom)); })[0];
+  if(exacta) return {id:exacta.id,nombre:exacta.nombre};
+  var c=cxsCandidatos(nom);
+  if(c.length===1){ if(confirm('¿Es '+c[0].nombre+(c[0].sucursal?' ('+c[0].sucursal+')':'')+'?')) return {id:c[0].id,nombre:c[0].nombre}; }
+  else if(c.length>1){ alert('Hay '+c.length+' personas que se parecen a “'+nom+'”. Elige la correcta de la lista.'); inp.focus(); cxsSugerir(inp,boxId); return false; }
+  return confirm('“'+nom+'” no está en la app. Se registrará solo con su nombre (sin usuario). ¿Continuar?') ? {id:null,nombre:nom} : false;
+}
+function cxsEditarPago(id){
+  var p=((cxsData&&cxsData.pagos)||[]).filter(function(x){ return x.id===id; })[0], cont=document.getElementById('cxsPEd'+id); if(!p||!cont) return;
+  if(cont.innerHTML){ cont.innerHTML=''; return; }
+  if(!cxsExtCols) cxApi('/api/corte/colaboradores?todas=1'+cxNumQ()).then(function(r){ cxsExtCols=(r&&r.colaboradores)||[]; cxsExtConocidos=(r&&r.conocidos)||[]; });
+  var tipos=['Comisión','Bono semanal','Bono mensual','Pagado'], t=p.tipo||'Pagado';
+  cont.innerHTML='<div style="margin:6px 0 10px;padding:10px;border:1px solid #e3e6ea;border-radius:10px;background:#fafbfc;display:flex;gap:8px;flex-wrap:wrap;align-items:center">'+
+    '<div style="width:100%;font-size:12px;color:#667781">Editar movimiento: corrige la persona, el tipo o la cantidad. El cambio queda en la bitácora.</div>'+
+    '<div style="position:relative;flex:2 1 180px"><input class="cx-in" id="cxsEdNom'+id+'" value="'+cxEsc(p.colaborador_nombre||'')+'" data-sel-nombre="'+cxEsc(p.colaborador_nombre||'')+'" data-sel-id="'+(p.colaborador_id==null?'':p.colaborador_id)+'" style="width:100%;box-sizing:border-box" autocomplete="off" oninput="cxsSugerir(this,&quot;cxsEdSug'+id+'&quot;)"><div id="cxsEdSug'+id+'" class="cxs-sug"></div></div>'+
+    '<select class="cx-in" id="cxsEdTipo'+id+'" onchange="document.getElementById(&quot;cxsEdMet'+id+'&quot;).style.display=this.value===&quot;Pagado&quot;?&quot;&quot;:&quot;none&quot;" style="flex:1 1 120px">'+tipos.map(function(x){ return '<option'+(x===t?' selected':'')+'>'+x+'</option>'; }).join('')+'</select>'+
+    '<input class="cx-in" id="cxsEdCant'+id+'" type="number" inputmode="decimal" value="'+Number(p.cantidad)+'" style="width:100px">'+
+    '<select class="cx-in" id="cxsEdMet'+id+'" style="'+(t==='Pagado'?'':'display:none')+'"><option'+(p.metodo==='Transferencia'?' selected':'')+'>Transferencia</option><option'+(p.metodo!=='Transferencia'?' selected':'')+'>Efectivo</option></select>'+
+    '<button class="cx-btn" onclick="cxsGuardarEdicion('+id+')">Guardar</button><button class="cx-mini" onclick="document.getElementById(&quot;cxsPEd'+id+'&quot;).innerHTML=&quot;&quot;">Cancelar</button></div>';
+}
+function cxsGuardarEdicion(id){
+  var inp=document.getElementById('cxsEdNom'+id), per=cxsResolverPersona(inp,'cxsEdSug'+id); if(per===false) return;
+  var cant=cxsVal('cxsEdCant'+id); if(cant<=0){ alert('Pon la cantidad'); return; }
+  cxApi('/api/corte/pagos/'+id+'/editar',{method:'POST',body:JSON.stringify({colaborador_id:per.id==null?undefined:per.id,colaborador_nombre:per.nombre,tipo:document.getElementById('cxsEdTipo'+id).value,cantidad:cant,metodo:document.getElementById('cxsEdMet'+id).value})})
+  .then(function(r){ if(r&&r.ok) cxsCargar(); else alert((r&&r.error)||'No se pudo guardar el cambio'); });
 }
 function cxsBorrarPago(id){
   if(!confirm('¿Borrar este movimiento?')) return;

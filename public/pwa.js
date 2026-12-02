@@ -15,8 +15,9 @@
   function ocultar(dias) { try { localStorage.setItem(CLAVE, String(Date.now() + dias * 864e5)); } catch (e) {} }
 
   var ua = navigator.userAgent || '';
-  var esIOS = /iphone|ipad|ipod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  var esCelular = esIOS || /android/i.test(ua);
+  var esAndroid = /android/i.test(ua);
+  var esIOS = !esAndroid && (/iphone|ipad|ipod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1 && !/chrome|crios|edg/i.test(ua)));
+  var esCelular = esIOS || esAndroid;
 
   function tarjeta(htmlTexto, textoBoton, alInstalar) {
     if (document.getElementById('pwaAviso')) return;

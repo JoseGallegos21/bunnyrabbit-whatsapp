@@ -838,10 +838,11 @@ async function cargarCorte(){
        <div class="cc-label">Comisiones de la semana · ${d.num_servicios || 0} servicio(s)</div>
        <div class="cc-val" style="font-size:30px">${money(d.comisiones)}</div>
        ${d.comision_extra > 0.009 ? `<div style="font-size:12px;color:#8696a0;margin-top:4px">incluye ${money(d.comision_extra)} de comisiones externas</div>` : ''}
+       ${(d.bono_ext_semanal || 0) + (d.bono_ext_mensual || 0) > 0.009 ? `<div style="font-size:12px;color:#6a4bc4;margin-top:4px">+ ${money((d.bono_ext_semanal || 0) + (d.bono_ext_mensual || 0))} de bonos (semanal / mensual)</div>` : ''}
      </div>`;
   const serv = d.servicios || [];
   const ext = (d.comisiones_externas || []).map(p => `<div class="serv-row">
-      <div class="sr-main"><div style="font-weight:600">Comisión externa</div><div style="font-size:12px;color:#8696a0">${(p.fecha || '').slice(5, 10)} · ${p.sucursal || ''}</div></div>
+      <div class="sr-main"><div style="font-weight:600">${p.tipo && p.tipo !== 'Comisión' ? p.tipo : 'Comisión externa'}</div><div style="font-size:12px;color:#8696a0">${(p.fecha || '').slice(5, 10)} · ${p.sucursal || ''}</div></div>
       <div class="sr-com">+${money(p.cantidad)}</div></div>`).join('');
   if (!serv.length && ext) { lista.innerHTML = ext; return; }
   if (!serv.length) { lista.innerHTML = '<div class="empty-state">Sin servicios esta semana. Palomea tus citas como “Vino” para que cuenten.</div>'; return; }

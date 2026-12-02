@@ -1,5 +1,13 @@
 # Changelog — BunnyRabbit
 
+## v1.17.0 — Bono semanal y bono mensual en «Comisión o bono externo» (rama `feature/cortes`, 2 dic 2026)
+
+### Nuevo
+- Corte → Semana → Pagos → **"＋ Comisión o bono externo"**: además de Comisión y Pagado, tipos **Bono semanal** y **Bono mensual** (`corte_pagos.tipo`). No son dinero entregado: se suman a los bonos del colaborador (`bono_ext_semanal` / `bono_ext_mensual` en cada renglón de la nómina, aparte de los bonos de Ajustar y del bono de la tabla), entran al subtotal, a `totales.bonos` (`totales.bono_ext`) y se restan de la utilidad. Funciona para colaboradoras de esta u otra sucursal, por nombre.
+- Nómina: la columna Bonos muestra "+$X externo". Mi corte de la técnica suma estos bonos al subtotal y los lista con su tipo.
+- Bitácora: "Registró bono semanal/mensual de $X a …" (riesgo 1, como la comisión externa).
+- El comparador con el Excel y el candado de efectivo no cambian (solo "Pagado" en efectivo sale de caja).
+
 ## v1.16.0 — Bono de la tabla, utilidad igual al Excel, Remoción 50%, comisiones externas y candado de efectivo (rama `feature/cortes`, 1 dic 2026)
 
 ### Nuevo

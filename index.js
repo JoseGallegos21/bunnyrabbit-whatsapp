@@ -2332,12 +2332,13 @@ app.get('/api/corte/mi-corte', auth, requireRole('tecnica', 'recepcionista', 'ad
     const sueldo = aj ? nz(aj.sueldo) : nz(u.sueldo_base);
     // Comisiones externas (tipo Comisión) que le registraron en CUALQUIER sucursal, por id o por su nombre
     const nombres = [u.nombre, u.nombre_corte].map(_normNombre).filter(Boolean);
-    const wp = ["COALESCE(anulado,0)=0", "tipo='Comisión'"]; const pp = [];
+    const wp = ["COALESCE(anulado,0)=0", "tipo IN ('Comisión','Bono semanal','Bono mensual')"]; const pp = [];
     if (desde) { wp.push('date(fecha)>=date(?)'); pp.push(desde); }
     if (hasta) { wp.push('date(fecha)<=date(?)'); pp.push(hasta); }
     const extras = (await new Promise(r => db.all(`SELECT * FROM corte_pagos WHERE ${wp.join(' AND ')} ORDER BY fecha`, pp, (e, x) => r(x || []))))
       .filter(p => p.colaborador_id ? p.colaborador_id === Number(tid) : nombres.includes(_normNombre(p.colaborador_nombre)));
-    const comision_extra = Math.round(extras.reduce((a, p) => a + nz(p.cantidad), 0) * 100) / 100;
+    const sumT = t => Math.round(extras.filter(p => p.tipo === t).reduce((a, p) => a + nz(p.cantidad), 0) * 100) / 100;
+    const comision_extra = sumT('Comisión'), bono_ext_semanal = sumT('Bono semanal'), bono_ext_mensual = sumT('Bono mensual');
     // bono semanal: el de la tabla (recepcionista) salvo que se haya fijado a mano en Ajustar
     let bonoTabla = 0;
     if (u.rol === 'recepcionista' && desde && hasta && (u.numero_id || u.sucursal)) {
@@ -2348,9 +2349,10 @@ app.get('/api/corte/mi-corte', auth, requireRole('tecnica', 'recepcionista', 'ad
     const retardos = aj ? nz(aj.retardos) : 0, multas = aj ? nz(aj.multas) : 0, pre_pago = aj ? nz(aj.pre_pago) : 0, propinasAj = aj ? nz(aj.propinas) : 0;
     const totalPropinas = propinas + propinasAj;
     const comisionesTot = comisiones + comision_extra;
-    const subtotal = comisionesTot + sueldo + totalPropinas + bono_semanal + bono_mensual - retardos - multas - pre_pago;
+    const subtotal = comisionesTot + sueldo + totalPropinas + bono_semanal + bono_mensual + bono_ext_semanal + bono_ext_mensual - retardos - multas - pre_pago;
     res.json({ ok: true, colaborador: u.nombre, desde, hasta, num_servicios: servicios.length, vendido, comisiones: comisionesTot, comisiones_servicios: comisiones, comision_extra,
-      comisiones_externas: extras.map(p => ({ fecha: p.fecha, sucursal: p.sucursal, cantidad: p.cantidad })), propinas: totalPropinas, sueldo, bono_semanal, bono_mensual, retardos, multas, pre_pago, subtotal, servicios });
+      comisiones_externas: extras.map(p => ({ fecha: p.fecha, sucursal: p.sucursal, cantidad: p.cantidad, tipo: p.tipo })), bono_ext_semanal, bono_ext_mensual,
+      propinas: totalPropinas, sueldo, bono_semanal, bono_mensual, retardos, multas, pre_pago, subtotal, servicios });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 
@@ -2500,9 +2502,11 @@ app.get('/api/corte/semana', auth, requireRole('recepcionista', 'admin', 'superv
     const egresos = await q('SELECT * FROM corte_egresos WHERE numero_id=? AND COALESCE(anulado,0)=0 AND date(fecha) BETWEEN date(?) AND date(?) ORDER BY fecha', rango);
     // Como el Excel (pestaña Cortes): en "Comisiones Externas" solo 'Pagado' es dinero entregado; 'Comisión' es una
     // comisión extra que se SUMA a las comisiones del colaborador (columna Comisiones = servicios + 'Comisión').
-    const movs = await q("SELECT * FROM corte_pagos WHERE numero_id=? AND COALESCE(anulado,0)=0 AND COALESCE(tipo,'Pagado') IN ('Pagado','Comisión') AND date(fecha) BETWEEN date(?) AND date(?) ORDER BY fecha", rango);
+    // 'Bono semanal' / 'Bono mensual' (v1.17): bono extra que se SUMA a los bonos del colaborador; tampoco es dinero entregado.
+    const movs = await q("SELECT * FROM corte_pagos WHERE numero_id=? AND COALESCE(anulado,0)=0 AND COALESCE(tipo,'Pagado') IN ('Pagado','Comisión','Bono semanal','Bono mensual') AND date(fecha) BETWEEN date(?) AND date(?) ORDER BY fecha", rango);
     const pagos = movs.filter(p => (p.tipo || 'Pagado') === 'Pagado');
     const comisionesExtra = movs.filter(p => p.tipo === 'Comisión');
+    const bonosExtSem = movs.filter(p => p.tipo === 'Bono semanal'), bonosExtMes = movs.filter(p => p.tipo === 'Bono mensual');
     const fijos = (await g('SELECT * FROM corte_fijos WHERE numero_id=? AND periodo_inicio=? AND periodo_fin=?', rango)) || { materia_prima: 0, impulso: 0, renta: 0, corporativo: 0 };
     const tbRaw = parseFloat(await configGet('corte_tasa_banco'));
     const tasa_banco = isNaN(tbRaw) ? 0.025 : tbRaw;
@@ -2568,6 +2572,7 @@ app.get('/api/corte/semana', auth, requireRole('recepcionista', 'admin', 'superv
       const aj = u.sin_usuario || u.otra_sucursal ? null : ajMap.get(u.id);
       const deEsta = p => dueno.get(p.id) === clave;
       const comExtra = sum(comisionesExtra.filter(deEsta), p => p.cantidad);
+      const bonoExtS = sum(bonosExtSem.filter(deEsta), p => p.cantidad), bonoExtM = sum(bonosExtMes.filter(deEsta), p => p.cantidad);
       const bonoAuto = (u.rol === 'recepcionista' && !u.otra_sucursal && !u.sin_usuario && !u.de_fuera) ? bono_sucursal : 0;
       const bonoSigueTabla = !aj || !!aj.bono_auto;
       const n = {
@@ -2579,10 +2584,11 @@ app.get('/api/corte/semana', auth, requireRole('recepcionista', 'admin', 'superv
         propinas_extra: aj ? nz(aj.propinas) : 0,
         bono_semanal: bonoSigueTabla ? bonoAuto : nz(aj.bono_semanal), bono_semanal_auto: bonoAuto, bono_es_auto: bonoSigueTabla && bonoAuto > 0,
         bono_mensual: aj ? nz(aj.bono_mensual) : 0, pre_pago: aj ? nz(aj.pre_pago) : 0,
+        bono_ext_semanal: bonoExtS, bono_ext_mensual: bonoExtM,   // registrados en "Comisión externa / bono" (aparte de Ajustar)
         guardado: !!aj, notas: aj ? aj.notas : null
       };
       n.propinas = r2(n.propinas_servicios + n.propinas_extra);
-      n.subtotal = r2(n.comisiones + n.sueldo + n.propinas + n.bono_semanal + n.bono_mensual - n.retardos - n.multas - n.pre_pago);
+      n.subtotal = r2(n.comisiones + n.sueldo + n.propinas + n.bono_semanal + n.bono_mensual + n.bono_ext_semanal + n.bono_ext_mensual - n.retardos - n.multas - n.pre_pago);
       n.sin_usuario = !!u.sin_usuario;
       n.otra_sucursal = u.otra_sucursal || null;
       n.pagado = sum(pagos.filter(deEsta), p => p.cantidad);
@@ -2594,7 +2600,8 @@ app.get('/api/corte/semana', auth, requireRole('recepcionista', 'admin', 'superv
     t.comision_extra = sum(comisionesExtra, p => p.cantidad);
     t.comisiones = r2(t.comisiones_servicios + t.comision_extra);   // "Total Comisiones" del Excel: servicios + 'Comisión' de Comisiones Externas
     t.sueldos = sum(nomina, n => n.sueldo);
-    t.bonos = sum(nomina, n => n.bono_semanal + n.bono_mensual);
+    t.bono_ext = sum(nomina, n => n.bono_ext_semanal + n.bono_ext_mensual);
+    t.bonos = sum(nomina, n => n.bono_semanal + n.bono_mensual + n.bono_ext_semanal + n.bono_ext_mensual);
     t.total_nomina = sum(nomina, n => n.subtotal);
     t.pagado = sum(nomina, n => n.pagado);
     t.pendiente = r2(t.total_nomina - t.pagado);
@@ -2721,7 +2728,9 @@ app.post('/api/corte/pagos', auth, requireRole('recepcionista', 'admin', 'superv
     const { numero_id, sucursal } = await numeroCorte(req);
     if (!numero_id) return res.status(400).json({ error: 'Selecciona un número/sucursal' });
     // "Comisiones Externas" del Excel: 'Pagado' = dinero entregado; 'Comisión' = comisión extra que se suma a la nómina.
-    const tipo = /^comisi/i.test(String(b.tipo || '')) ? 'Comisión' : 'Pagado';
+    // v1.17: también 'Bono semanal' y 'Bono mensual' (se suman a los bonos de su nómina; no son dinero entregado).
+    const tRaw = String(b.tipo || '');
+    const tipo = /^comisi/i.test(tRaw) ? 'Comisión' : /^bono\s*sem/i.test(tRaw) ? 'Bono semanal' : /^bono\s*men/i.test(tRaw) ? 'Bono mensual' : 'Pagado';
     const metodo = tipo === 'Pagado' ? (b.metodo === 'Transferencia' ? 'Transferencia' : 'Efectivo') : '—';
     // La colaboradora puede ser de ESTA o de OTRA sucursal: se reconoce por id o por nombre (nombre en la app o nombre del Excel).
     let u = b.colaborador_id ? await colaboradorDelNumero(b.colaborador_id, numero_id, sucursal) : null;
@@ -2754,9 +2763,9 @@ app.post('/api/corte/pagos', auth, requireRole('recepcionista', 'admin', 'superv
       function (e) {
         if (e) return res.status(500).json({ error: e.message });
         res.json({ ok: true, id: this.lastID });
-        auditarCorte(req, { sucursal, numero_id, accion: 'crear', entidad: 'pago', entidad_id: this.lastID, riesgo: tipo === 'Comisión' ? 1 : 0,
+        auditarCorte(req, { sucursal, numero_id, accion: 'crear', entidad: 'pago', entidad_id: this.lastID, riesgo: tipo !== 'Pagado' ? 1 : 0,
           despues: { fecha, colaborador: u.nombre, cantidad, tipo, metodo, otra_sucursal: otra },
-          resumen: (tipo === 'Comisión' ? `Registró comisión externa de ${_audM(cantidad)} a ` : `Pagó ${_audM(cantidad)} a `) + _audPrim(u.nombre) + (otra ? ` (de ${otra})` : '') + (tipo === 'Pagado' ? ` (${metodo})` : '') });
+          resumen: (tipo === 'Comisión' ? `Registró comisión externa de ${_audM(cantidad)} a ` : tipo !== 'Pagado' ? `Registró ${tipo.toLowerCase()} de ${_audM(cantidad)} a ` : `Pagó ${_audM(cantidad)} a `) + _audPrim(u.nombre) + (otra ? ` (de ${otra})` : '') + (tipo === 'Pagado' ? ` (${metodo})` : '') });
         programarSyncCorte();
       });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }

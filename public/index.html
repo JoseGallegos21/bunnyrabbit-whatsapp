@@ -1699,7 +1699,7 @@ function cxsCargar(){
     document.getElementById('cxsNomina').innerHTML = nom.length ?
       '<table class="cx-tabla"><thead><tr><th>Colaborador</th><th class="n">Serv.</th><th class="n">Comisiones</th><th class="n">Propinas</th><th class="n">Sueldo</th><th class="n">Bonos</th><th class="n">Descuentos</th><th class="n">Subtotal</th><th class="n">Pagado</th><th class="n">Pendiente</th><th class="n">Acciones</th></tr></thead><tbody>'+
       nom.map(function(n,i){
-        var bonos=n.bono_semanal+n.bono_mensual, desc=n.retardos+n.multas+n.pre_pago;
+        var bonoExt=(Number(n.bono_ext_semanal)||0)+(Number(n.bono_ext_mensual)||0), bonos=n.bono_semanal+n.bono_mensual+bonoExt, desc=n.retardos+n.multas+n.pre_pago;
         totProp+=n.propinas; totSue+=n.sueldo; totBon+=bonos; totDesc+=desc;
         var liquidado = n.subtotal>0.009 && n.pendiente<=0.009;
         var nombre=cxEsc(String(n.nombre||'').split(/\s+/).slice(0,2).join(' ')), primer=cxEsc(String(n.nombre||'').split(/\s+/)[0]);
@@ -1709,7 +1709,7 @@ function cxsCargar(){
         var btnPagar = '<button class="cx-mini pay" onclick="cxsToggle(&quot;Pay&quot;,'+i+')">💵 Pagar</button> ';
         return '<tr><td><b>'+nombre+'</b><div style="font-size:11px;color:#8696a0">'+cxEsc(n.rol)+(n.otra_sucursal?' · <span style="color:#6a4bc4">de '+cxEsc(n.otra_sucursal)+'</span>':'')+(n.guardado?' · ajustado':'')+(n.sin_usuario?' · sin usuario en la app':'')+'</div></td>'+
           '<td class="n">'+n.servicios+'</td><td class="n">'+cxMoney(n.comisiones)+'</td><td class="n">'+cxCero(n.propinas)+'</td>'+
-          '<td class="n">'+cxCero(n.sueldo)+'</td><td class="n">'+cxCero(bonos)+(n.bono_es_auto?'<div style="font-size:10px;color:#2e7d32">tabla</div>':'')+'</td><td class="n">'+(desc>0.009?'<span style="color:#c62828">-'+cxMoney(desc)+'</span>':cxCero(0))+'</td>'+
+          '<td class="n">'+cxCero(n.sueldo)+'</td><td class="n">'+cxCero(bonos)+(n.bono_es_auto?'<div style="font-size:10px;color:#2e7d32">tabla</div>':'')+(bonoExt>0.009?'<div style="font-size:10px;color:#6a4bc4">+'+cxMoney(bonoExt)+' externo</div>':'')+'</td><td class="n">'+(desc>0.009?'<span style="color:#c62828">-'+cxMoney(desc)+'</span>':cxCero(0))+'</td>'+
           '<td class="n"><b>'+cxMoney(n.subtotal)+'</b></td><td class="n">'+cxCero(n.pagado)+'</td><td class="n">'+pend+'</td>'+
           '<td class="n" style="white-space:nowrap">'+btnPagar+(n.sin_usuario||n.otra_sucursal?'':'<button class="cx-mini" onclick="cxsToggle(&quot;Aj&quot;,'+i+')">Ajustar</button>')+'</td></tr>'+
           '<tr id="cxsPay'+i+'" class="cx-exp" style="display:none"><td colspan="11"><div class="cx-expbox">'+
@@ -1735,14 +1735,14 @@ function cxsCargar(){
       '<div style="margin-top:10px">'+cxLin('Efectivo cobrado',t.efectivo)+cxLin('− Gastos en efectivo',-t.gastos_efectivo)+cxLin('− Pagos en efectivo',-t.pagos_efectivo)+cxLin('= Sobrante de efectivo',t.sobrante_efectivo,true)+'</div>';
     var pg=d.pagos;
     document.getElementById('cxsPagos').innerHTML = (pg.length ?
-      pg.map(function(p){ var de=/^De /.test(p.notas||'')?' · '+cxEsc(p.notas):''; return '<div class="cx-linea"><span>'+cxEsc((p.fecha||'').slice(5,10))+' · <b>'+cxEsc(String(p.colaborador_nombre||'').split(/\s+/).slice(0,2).join(' '))+'</b> <span style="color:#8696a0;font-size:11px">· '+cxEsc(p.tipo||'')+(p.tipo==='Comisión'?'':' · '+cxEsc(p.metodo||''))+de+'</span></span><span>'+cxMoney(p.cantidad)+' <button onclick="cxsBorrarPago('+p.id+')" title="Borrar" style="border:none;background:none;color:#c62828;cursor:pointer;font-size:14px">✕</button></span></div>'; }).join('')+
-      cxLin('Total pagado',t.pagado,true)+(t.comision_extra>0.009?'<div style="font-size:11px;color:#8696a0;margin-top:6px">Los movimientos tipo “Comisión” no son dinero entregado: se suman a las comisiones del colaborador (como en el Excel).</div>':'') : '<p style="color:#999;font-size:13px;margin:0">Aún no hay pagos registrados. Usa “Pagar” en la nómina.</p>')+
-      '<div style="margin-top:12px"><button class="cx-mini" onclick="cxsExtToggle()">＋ Comisión externa</button></div>'+
+      pg.map(function(p){ var de=/^De /.test(p.notas||'')?' · '+cxEsc(p.notas):''; return '<div class="cx-linea"><span>'+cxEsc((p.fecha||'').slice(5,10))+' · <b>'+cxEsc(String(p.colaborador_nombre||'').split(/\s+/).slice(0,2).join(' '))+'</b> <span style="color:#8696a0;font-size:11px">· '+cxEsc(p.tipo||'')+(p.tipo&&p.tipo!=='Pagado'?'':' · '+cxEsc(p.metodo||''))+de+'</span></span><span>'+cxMoney(p.cantidad)+' <button onclick="cxsBorrarPago('+p.id+')" title="Borrar" style="border:none;background:none;color:#c62828;cursor:pointer;font-size:14px">✕</button></span></div>'; }).join('')+
+      cxLin('Total pagado',t.pagado,true)+((t.comision_extra>0.009||t.bono_ext>0.009)?'<div style="font-size:11px;color:#8696a0;margin-top:6px">Los movimientos tipo “Comisión”, “Bono semanal” y “Bono mensual” no son dinero entregado: se suman a la nómina del colaborador (comisiones o bonos).</div>':'') : '<p style="color:#999;font-size:13px;margin:0">Aún no hay pagos registrados. Usa “Pagar” en la nómina.</p>')+
+      '<div style="margin-top:12px"><button class="cx-mini" onclick="cxsExtToggle()">＋ Comisión o bono externo</button></div>'+
       '<div id="cxsExt" style="display:none;margin-top:10px;padding:10px;border:1px solid #e3e6ea;border-radius:10px;background:#fafbfc">'+
         '<div style="font-size:12px;color:#667781;margin-bottom:8px">Para una colaboradora de <b>esta u otra sucursal</b>: escríbela por su nombre. Se suma a su nómina de esta semana.</div>'+
         '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">'+
           '<input class="cx-in" id="cxsExtNom" list="cxsExtLista" placeholder="Nombre de la colaboradora" style="flex:2 1 200px" autocomplete="off"><datalist id="cxsExtLista"></datalist>'+
-          '<select class="cx-in" id="cxsExtTipo" onchange="cxsExtTipoCambio()" style="flex:1 1 120px"><option value="Comisión">Comisión</option><option value="Pagado">Pagado</option></select>'+
+          '<select class="cx-in" id="cxsExtTipo" onchange="cxsExtTipoCambio()" style="flex:1 1 120px"><option value="Comisión">Comisión</option><option value="Bono semanal">Bono semanal</option><option value="Bono mensual">Bono mensual</option><option value="Pagado">Pagado</option></select>'+
           '<input class="cx-in" id="cxsExtCant" type="number" inputmode="decimal" placeholder="Cantidad" style="width:110px">'+
           '<select class="cx-in" id="cxsExtMet" style="display:none"><option>Transferencia</option><option>Efectivo</option></select>'+
           '<button class="cx-btn" onclick="cxsExtGuardar()">Registrar</button>'+
@@ -1902,7 +1902,7 @@ function cxsExtTipoCambio(){
   var t=document.getElementById('cxsExtTipo').value, m=document.getElementById('cxsExtMet'), msg=document.getElementById('cxsExtMsg');
   m.style.display = t==='Pagado' ? '' : 'none';
   var caja=cxsData?Number(cxsData.totales.sobrante_efectivo)||0:0;
-  msg.innerHTML = t==='Pagado' ? 'Pagado = dinero que le entregas. '+(caja>0.009?'En caja quedan '+cxMoney(caja)+' en efectivo.':'<span style="color:#c62828">Ya no hay efectivo en caja: solo transferencia.</span>') : 'Comisión = se le suma a sus comisiones (no es dinero entregado).';
+  msg.innerHTML = t==='Pagado' ? 'Pagado = dinero que le entregas. '+(caja>0.009?'En caja quedan '+cxMoney(caja)+' en efectivo.':'<span style="color:#c62828">Ya no hay efectivo en caja: solo transferencia.</span>') : (t==='Bono semanal' ? 'Bono semanal = se le suma a sus bonos de esta semana (no es dinero entregado). El bono de la tabla de la recepcionista ya se suma solo.' : t==='Bono mensual' ? 'Bono mensual = se le suma a sus bonos en la nómina de esta semana (no es dinero entregado).' : 'Comisión = se le suma a sus comisiones (no es dinero entregado).');
 }
 function cxsExtGuardar(){
   var nom=(document.getElementById('cxsExtNom').value||'').trim(), tipo=document.getElementById('cxsExtTipo').value, cant=cxsVal('cxsExtCant'), met=document.getElementById('cxsExtMet').value;

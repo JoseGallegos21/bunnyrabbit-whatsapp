@@ -1,5 +1,15 @@
 # Changelog — BunnyRabbit
 
+## v1.20.0 — Sistema de Cortes en producción (2 dic 2026)
+
+- Se libera a producción todo el Sistema de Cortes (v1.0 – v1.19.1 de la rama `feature/cortes`): palomeo con cobro, Mi corte de la técnica, corte de caja de recepción, corte semanal con nómina, pagos, gastos y utilidad, comparar semana contra el Excel (solo lectura: la app no escribe en el Excel), auditoría con cadena de hashes, bonos automáticos con el tabulador de los Acuerdos 2025 y pestaña de Grupos de bonos para gerentes.
+- Se unió con `main` (app instalable PWA y Purchase de la hoja CPL a Meta). `index.js` e `index.html` quedan con finales de línea LF, igual que `main`.
+- Las tablas de Cortes se crean solas al arrancar (`CREATE TABLE IF NOT EXISTS` + `ensureColumns`) y la siembra (`seedCorteDefaults`) carga tasas, tabulador y grupos.
+
+## v1.19.1 — «¿Quién es?» solo personas registradas (2 dic 2026)
+- Las sugerencias solo muestran usuarias de la app (incluidas gerentes) y colaboradoras sin usuario que ya están en los servicios; si no hay coincidencia exacta muestra las más parecidas (la primera letra cuenta) y si no hay ninguna no deja guardar.
+- El servidor rechaza nombres libres al registrar o editar comisiones y bonos externos.
+
 ## v1.19.0 — Los gerentes cambian el grupo de bonos de cada sucursal (rama `feature/cortes`, 2 dic 2026)
 
 ### Nuevo

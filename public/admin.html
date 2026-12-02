@@ -692,6 +692,7 @@ tr:last-child td{border-bottom:none}
                 </select>
                 <select id="fb-filtro-evento" onchange="fbFiltrarTabla()" style="padding:6px 10px;border:1px solid #ddd;border-radius:6px;font-size:12px">
                   <option value="">Todos los eventos</option>
+                  <option value="Contact">Contact</option>
                   <option value="Lead">Lead</option>
                   <option value="Purchase">Purchase</option>
                   <option value="error">Error</option>
@@ -1928,11 +1929,10 @@ function cerrarModal(){
 var fbTriggers = [];
 
 function fbShowSection(name, btn) {
-  ['conexion','disparadores','logs'].forEach(function(s) {
-    document.getElementById('fbSec-'+s).style.display = s===name ? 'block' : 'none';
-    document.getElementById('fbBtn-'+s).style.background = s===name ? '#1877F2' : 'white';
-    document.getElementById('fbBtn-'+s).style.color = s===name ? 'white' : '#333';
-    document.getElementById('fbBtn-'+s).style.borderColor = s===name ? '#1877F2' : '#ddd';
+  ['conexion','logs'].forEach(function(s) {
+    var sec = document.getElementById('fbSec-'+s), b = document.getElementById('fbBtn-'+s);
+    if (sec) sec.style.display = s===name ? 'block' : 'none';
+    if (b) { b.style.background = s===name ? '#1877F2' : 'white'; b.style.color = s===name ? 'white' : '#333'; b.style.borderColor = s===name ? '#1877F2' : '#ddd'; }
   });
   if (name === 'logs') { fbLoadLogs(); fbCargarFiltroNumeros(); }
   if (name === 'disparadores') fbRenderTriggers();

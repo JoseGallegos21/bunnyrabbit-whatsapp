@@ -201,6 +201,7 @@ Usuarios, sucursales (crear/editar/ver equipo), números de WhatsApp (coexistenc
 | `0 7 * * *` (7:00 am) | Recordatorio del mismo día (citas de la tabla interna). |
 | `30 4 * * *` (4:30 am) | Re-sync diario de contactos de coexistencia (llena nombres desde el teléfono). |
 | `* * * * *` (cada min) | Motor de workflows (avanza inscripciones que ya vencieron). |
+| cada 6 h (y 2 min tras arrancar) | Sync de la hoja CPL (`sincronizarCPL`): marca `compro=1` y **manda cada venta nueva a Meta como Purchase** (`enviarComprasCPLaMeta`, `action_source=physical_store`, valor en MXN, hasta 62 días atrás, `event_id` `cpl_<contacto>_<AAAAMMDD>`; se salta si ya salió un Purchase de ese teléfono a ±4 días por palomeo). Queda en `facebook_capi_logs`. |
 
 ---
 
@@ -237,3 +238,10 @@ node index.js         # usa PORT/HOST del .env; crea whatsapp.db si no existe
 ```
 
 El webhook requiere una URL pública (nginx/HTTPS); en local se prueban los endpoints REST directamente.
+
+## App instalable (PWA) — desde 2 dic 2026
+- Se instala desde el navegador: Android/Chrome muestra «Instalar»; iPhone/iPad = Safari → Compartir → «Agregar a inicio».
+- Archivos en `public/`: `manifest.webmanifest`, `sw.js`, `pwa.js` (registro + aviso «Instala la app», «Ahora no» lo oculta 7 días), `offline.html`, `icons/` (ícono provisional del conejo; se reemplaza con el logo oficial regenerando los 5 PNG con los mismos nombres).
+- Las 4 páginas (`index`, `admin`, `supervisor`, `tecnica`) llevan las etiquetas del manifest/ícono justo después del `viewport`.
+- `sw.js` NO guarda páginas ni API en caché (todo va a la red); solo sirve `offline.html` si no hay internet. Si se cambia `sw.js`, subir el nombre de `CACHE`.
+- Siguiente fase: notificaciones push (citas del día / «marca quién vino») — requiere llaves VAPID y endpoint de suscripción.

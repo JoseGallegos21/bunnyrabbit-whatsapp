@@ -2781,6 +2781,7 @@ app.post('/api/corte/pagos', auth, requireRole('recepcionista', 'admin', 'superv
     // v1.17: también 'Bono semanal' y 'Bono mensual' (se suman a los bonos de su nómina; no son dinero entregado).
     const tRaw = String(b.tipo || '');
     const tipo = /^comisi/i.test(tRaw) ? 'Comisión' : /^bono\s*sem/i.test(tRaw) ? 'Bono semanal' : /^bono\s*men/i.test(tRaw) ? 'Bono mensual' : 'Pagado';
+    if (tipo === 'Bono semanal') return res.status(400).json({ ok: false, error: 'El bono semanal ya se calcula solo con el tabulador de bonos (venta de la semana y grupo de la sucursal). Para algo extra usa Bono mensual o Comisión.' });   // v1.18.3: el bono semanal es automático
     const metodo = tipo === 'Pagado' ? (b.metodo === 'Transferencia' ? 'Transferencia' : 'Efectivo') : '—';
     // La colaboradora puede ser de ESTA o de OTRA sucursal: se reconoce por id o por nombre (nombre en la app o nombre del Excel).
     const { u, otra } = await colaboradoraDePago(b, numero_id, sucursal);
@@ -2816,6 +2817,7 @@ app.post('/api/corte/pagos/:id/editar', auth, requireRole('recepcionista', 'admi
     const ant = await new Promise(r => db.get('SELECT * FROM corte_pagos WHERE id=? AND COALESCE(anulado,0)=0' + (soloSuyo ? ' AND numero_id=?' : ''), soloSuyo ? [req.params.id, req.user.numero_id] : [req.params.id], (e, x) => r(x)));
     if (!ant) return res.status(404).json({ error: 'Ese movimiento ya no existe' });
     const tipo = b.tipo ? _tipoPago(b.tipo) : (ant.tipo || 'Pagado');
+    if (tipo === 'Bono semanal' && ant.tipo !== 'Bono semanal') return res.status(400).json({ ok: false, error: 'El bono semanal ya se calcula solo con el tabulador de bonos (venta de la semana y grupo de la sucursal). Para algo extra usa Bono mensual o Comisión.' });
     const metodo = tipo === 'Pagado' ? ((b.metodo || ant.metodo) === 'Transferencia' ? 'Transferencia' : 'Efectivo') : '—';
     const cantidad = b.cantidad !== undefined ? Math.round(nz(b.cantidad) * 100) / 100 : nz(ant.cantidad);
     if (cantidad <= 0) return res.status(400).json({ error: 'Cantidad inválida' });

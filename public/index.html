@@ -149,6 +149,10 @@ body{background:#111b21;height:100vh;height:100dvh;display:flex;align-items:cent
    ocultar el panel del chat (vacio) para que la seccion ocupe TODO el ancho en vez
    de dejar una columna oscura a un lado. En movil la seccion ya va a pantalla completa. */
 .layout.seccion-abierta>.main{display:none}
+/* v1.21 · Gerentes/admin viendo el corte de una sucursal desde su panel: solo la sección Corte, sin chat */
+body.solo-cortes .layout>.sidebar,body.solo-cortes .layout>.main{display:none!important}
+body.solo-cortes #msec-corte{display:flex!important}
+body.solo-cortes .barra-volver-movil{display:none!important}
 .main-section.active{display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden}
 .chat-area{display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden;background:#0b141a}
 .messages{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:4px;min-height:0}
@@ -2802,8 +2806,11 @@ function cargarMiPerfil(){
   }).catch(function(){});
 }
 function aplicarSesion(){
+  // v1.21: gerentes (supervisor) y admin pueden abrir el corte de cualquier sucursal desde su panel (/?cortes=1&numero=…)
+  var _qs=new URLSearchParams(location.search);
+  var soloCortes=(usuario.rol==='supervisor'||usuario.rol==='admin') && _qs.get('cortes')==='1';
   // Redirigir según rol
-  if(usuario.rol === 'supervisor'){ window.location.href = '/supervisor.html'; return; }
+  if(usuario.rol === 'supervisor' && !soloCortes){ window.location.href = '/supervisor.html'; return; }
   if(usuario.rol === 'tecnica'){ window.location.href = '/tecnica.html'; return; }
   // recepcionista y admin se quedan en el chat principal
   document.getElementById('loginBox').style.display='none';
@@ -2818,6 +2825,7 @@ function aplicarSesion(){
   if(sub) sub.textContent = rolLabel(usuario.rol) + ' · ' + (usuario.sucursal||'sin sucursal');
   miInic=inic; miCol=col;
   pintarAvatarPerfil(null, inic, col);
+  if(soloCortes){ iniciarSoloCortes(_qs.get('numero')||''); return; }
   cargarMiPerfil();
   fetch('/api/respuestas',{headers:{Authorization:'Bearer '+token}}).then(function(r){return r.json()}).then(function(d){misRespuestas=d;});
   setTimeout(iniciarAtajoRespuestas, 500);
@@ -2825,6 +2833,36 @@ function aplicarSesion(){
   clearInterval(iv); iv=setInterval(cargarMensajes,5000);
   setInterval(cargarNombresContactos,60000); // refrescar nombres de contactos
   setupNumeroSelector();
+}
+
+// v1.21 · Modo "solo cortes" para gerentes/admin: el corte completo (día y semana) de la sucursal elegida,
+// con un selector para cambiar de sucursal y un botón para volver al panel de gerentes.
+function iniciarSoloCortes(numero){
+  document.body.classList.add('solo-cortes');
+  fetch('/api/numeros',{headers:{Authorization:'Bearer '+token}})
+  .then(function(r){ return r.ok?r.json():[]; }).catch(function(){ return []; })
+  .then(function(nums){
+    nums=Array.isArray(nums)?nums:[];
+    numeroSel=nums.some(function(n){ return n.phone_number_id===numero; })?numero:(usuario.numero_id||(nums[0]&&nums[0].phone_number_id)||'');
+    var cont=document.getElementById('msec-corte').firstElementChild;
+    if(!document.getElementById('cxGerBar')){
+      var barra=document.createElement('div'); barra.id='cxGerBar'; barra.className='cx-card';
+      barra.innerHTML='<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">'+
+        '<a href="/supervisor.html" class="cal-hoy" style="text-decoration:none;display:inline-flex;align-items:center;gap:4px">&#8592; Panel de gerentes</a>'+
+        '<span style="font-size:13px;color:#667781">Sucursal:</span>'+
+        '<select id="cxGerSuc" class="cx-in" style="min-width:200px;flex:1;max-width:340px" onchange="cxGerCambiar(this.value)">'+
+        nums.map(function(n){ return '<option value="'+cxEsc(n.phone_number_id)+'"'+(n.phone_number_id===numeroSel?' selected':'')+'>'+cxEsc(n.sucursal||n.nombre||n.phone_number_id)+'</option>'; }).join('')+
+        '</select></div>';
+      cont.insertBefore(barra, cont.firstChild);
+    }
+    switchMainTab('corte', document.querySelector('.mtab[data-k="corte"]'));
+  });
+}
+function cxGerCambiar(v){
+  numeroSel=v;
+  try{ history.replaceState(null,'','/?cortes=1&numero='+encodeURIComponent(v)); }catch(e){}
+  cxsExtCols=null;
+  if(cxModo==='semana') cxsCargar(); else corteCargar();
 }
 
 // Borra la sesión del navegador (al salir o si el token ya no sirve)

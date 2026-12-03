@@ -170,6 +170,7 @@
   <div class="tab" onclick="switchTab('calendario', this)">📅 Calendario</div>
   <div class="tab" onclick="switchTab('chats', this)">💬 Chats</div>
   <div class="tab" onclick="switchTab('usuarios', this)">👥 Equipo</div>
+  <div class="tab" onclick="switchTab('cortes', this)">💰 Cortes</div>
   <div class="tab" onclick="switchTab('grupos', this)">🏆 Grupos de bonos</div>
   <div class="tab" onclick="switchTab('auditoria', this)">🧾 Auditoría de cortes <span id="audBadge" style="display:none;background:#e74c3c;color:#fff;border-radius:10px;padding:0 6px;font-size:11px;margin-left:2px"></span></div>
 </div>
@@ -205,6 +206,23 @@
         <thead><tr><th>Recepcionista</th><th>Sucursal</th><th>Mensajes hoy</th><th>Mensajes semana</th><th>Contactos</th></tr></thead>
         <tbody id="tablaRecepcionistas"><tr><td colspan="5" class="loading">Cargando...</td></tr></tbody>
       </table>
+    </div>
+  </div>
+
+  <!-- TAB CORTES (v1.21): el corte de la semana de TODAS las sucursales + abrir el corte completo de cada una -->
+  <div class="tab-panel" id="tab-cortes">
+    <div class="section-title">Cortes de todas las sucursales</div>
+    <p style="color:#8696a0;font-size:13px;margin:-8px 0 16px;max-width:760px">Lo que vendió cada sucursal en la semana, su nómina, gastos y utilidad, y si recepción cerró la caja cada día. Toca <b>Ver corte</b> para abrir el corte completo de esa sucursal (día y semana, como lo ve recepción).</p>
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:14px;flex-wrap:wrap">
+      <button class="btn-hoy" style="padding:6px 12px" onclick="ctsMover(-1)" title="Semana anterior">‹</button>
+      <button class="btn-hoy" style="padding:6px 12px" onclick="ctsMover(1)" title="Semana siguiente">›</button>
+      <button class="btn-hoy" style="padding:6px 12px" onclick="ctsHoy()">Esta semana</button>
+      <span id="ctsTitulo" style="font-size:15px;font-weight:600;color:#e9edef;margin-left:4px">—</span>
+    </div>
+    <div class="metricas-grid" id="ctsKpis"></div>
+    <div class="tabla-container">
+      <table><thead><tr><th>Sucursal</th><th>Vendido</th><th>Servicios</th><th>Efectivo</th><th>Tarjeta</th><th>Transfer.</th><th>Gastos</th><th>Nómina</th><th>Pendiente de pagar</th><th>Utilidad</th><th>Cajas cerradas</th><th></th></tr></thead>
+        <tbody id="ctsLista"><tr><td colspan="12" class="loading">Cargando...</td></tr></tbody></table>
     </div>
   </div>
 
@@ -534,6 +552,57 @@ function switchTab(tab, el) {
   if (tab === 'usuarios') cargarUsuarios();
   if (tab === 'auditoria') audInit();
   if (tab === 'grupos') grCargar();
+  if (tab === 'cortes') ctsCargar();
+}
+
+// ── CORTES DE TODAS LAS SUCURSALES (v1.21) ──
+// Una fila por número/sucursal con el corte de la semana (mismo cálculo que ve recepción) y sus cajas.
+let ctsDesde = null;
+const ctsYmd = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+function ctsSuma(ymd, n) { const p = ymd.split('-').map(Number); return ctsYmd(new Date(p[0], p[1] - 1, p[2] + n)); }
+function ctsLunes() { const h = new Date(); return ctsYmd(new Date(h.getFullYear(), h.getMonth(), h.getDate() - ((h.getDay() + 6) % 7))); }
+function ctsCorta(ymd) { const p = ymd.split('-').map(Number); return new Date(p[0], p[1] - 1, p[2]).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' }); }
+const ctsM = n => { const x = Number(n || 0); return (x < 0 ? '-' : '') + '$' + Math.abs(x).toLocaleString('es-MX', { minimumFractionDigits: 0, maximumFractionDigits: 0 }); };
+function ctsMover(d) { ctsDesde = ctsSuma(ctsDesde || ctsLunes(), 7 * d); ctsCargar(); }
+function ctsHoy() { ctsDesde = ctsLunes(); ctsCargar(); }
+function ctsVer(numero) { window.location.href = '/?cortes=1&numero=' + encodeURIComponent(numero); }
+async function ctsCargar() {
+  if (!ctsDesde) ctsDesde = ctsLunes();
+  const desde = ctsDesde, hasta = ctsSuma(desde, 6);
+  document.getElementById('ctsTitulo').textContent = 'Semana del ' + ctsCorta(desde) + ' al ' + ctsCorta(hasta);
+  const tb = document.getElementById('ctsLista'), kp = document.getElementById('ctsKpis');
+  tb.innerHTML = '<tr><td colspan="12" class="loading">Cargando...</td></tr>';
+  const nums = await api('/api/numeros').catch(() => []);
+  const lista = Array.isArray(nums) ? nums : [];
+  if (!lista.length) { tb.innerHTML = '<tr><td colspan="12" class="empty-state">No hay sucursales con número configurado</td></tr>'; kp.innerHTML = ''; return; }
+  const q = 'desde=' + desde + '&hasta=' + hasta;
+  const [cajas, ...semanas] = await Promise.all([api('/api/corte/resumen-cajas?' + q).catch(() => null)]
+    .concat(lista.map(n => api('/api/corte/semana?' + q + '&numero_id=' + encodeURIComponent(n.phone_number_id)).catch(() => null))));
+  if (ctsDesde !== desde) return; // el usuario ya cambió de semana
+  const cajaDe = {}; ((cajas && cajas.cajas) || []).forEach(c => { cajaDe[c.numero_id] = c; });
+  const filas = lista.map((n, i) => ({ n, s: semanas[i], c: cajaDe[n.phone_number_id] || null }))
+    .sort((a, b) => ((b.s && b.s.totales && b.s.totales.total_semana) || 0) - ((a.s && a.s.totales && a.s.totales.total_semana) || 0));
+  const tot = { vendido: 0, utilidad: 0, pendiente: 0, faltante: 0, sinCerrar: 0 };
+  tb.innerHTML = filas.map(({ n, s, c }) => {
+    const nombre = _escAl(n.sucursal || n.nombre || n.phone_number_id);
+    if (!s || !s.ok) return '<tr><td><b>' + nombre + '</b></td><td colspan="10" style="color:#f2a4a0">No se pudo cargar el corte' + (s && s.error ? ': ' + _escAl(s.error) : '') + '</td><td><button class="btn-hoy" style="padding:5px 10px" onclick="ctsVer(\'' + n.phone_number_id + '\')">Ver corte</button></td></tr>';
+    const t = s.totales || {};
+    tot.vendido += t.total_semana || 0; tot.utilidad += t.utilidad || 0; tot.pendiente += t.pendiente || 0;
+    const dias = c ? c.dias_venta : 0, sinC = c ? c.sin_cerrar : 0;
+    if (c) { tot.faltante += c.monto_faltante || 0; tot.sinCerrar += sinC; }
+    const cajasTxt = !dias && !(c && c.cierres) ? '<span style="color:#8696a0">—</span>'
+      : (dias - sinC) + ' de ' + dias + ' días' + (c && c.faltantes ? '<div style="color:#f2a4a0;font-size:11px">' + c.faltantes + ' con faltante · ' + ctsM(c.monto_faltante) + '</div>' : '');
+    const sinMov = !(t.total_semana || 0) && !(s.servicios || []).length;
+    return '<tr' + (sinMov ? ' style="opacity:.55"' : '') + '><td><b>' + nombre + '</b>' + (s.grupo ? '<div style="font-size:11px;color:#8696a0">Grupo ' + s.grupo + (s.bono_sucursal ? ' · bono ' + ctsM(s.bono_sucursal) : '') + '</div>' : '') + '</td>' +
+      '<td><b>' + ctsM(t.total_semana) + '</b></td><td>' + (s.servicios || []).length + '</td><td>' + ctsM(t.efectivo) + '</td><td>' + ctsM(t.tarjeta) + '</td><td>' + ctsM(t.transferencias) + '</td>' +
+      '<td>' + ctsM(t.gastos) + '</td><td>' + ctsM(t.total_nomina) + '</td><td' + ((t.pendiente || 0) > 0.5 ? ' style="color:#f5c26b"' : '') + '>' + ctsM(t.pendiente) + '</td>' +
+      '<td style="color:' + ((t.utilidad || 0) < 0 ? '#f2a4a0' : '#00a884') + ';font-weight:600">' + ctsM(t.utilidad) + '</td><td>' + cajasTxt + '</td>' +
+      '<td><button class="btn-hoy" style="padding:5px 10px;white-space:nowrap" onclick="ctsVer(\'' + n.phone_number_id + '\')">Ver corte</button></td></tr>';
+  }).join('');
+  const card = (v, l, color) => '<div class="metrica-card"><div class="valor" style="font-size:24px' + (color ? ';color:' + color : '') + '">' + v + '</div><div class="label">' + l + '</div></div>';
+  kp.innerHTML = card(ctsM(tot.vendido), 'Vendido (todas)') + card(ctsM(tot.utilidad), 'Utilidad (todas)', tot.utilidad < 0 ? '#f2a4a0' : '') +
+    card(ctsM(tot.pendiente), 'Nómina pendiente', tot.pendiente > 0.5 ? '#f5c26b' : '') +
+    card(tot.faltante ? ctsM(tot.faltante) : (tot.sinCerrar ? tot.sinCerrar + ' días' : 'Todo bien'), tot.faltante ? 'Faltantes en caja' : (tot.sinCerrar ? 'Días sin cerrar caja' : 'Cajas'), tot.faltante ? '#f2a4a0' : (tot.sinCerrar ? '#f5c26b' : ''));
 }
 
 // ── GRUPOS DE BONOS (v1.19) ──
@@ -590,7 +659,7 @@ async function audInit() {
     audIniciado = true;
     if (!sucursalesFiltro.length) { const d = await api('/api/sucursales'); sucursalesFiltro = Array.isArray(d) ? d : []; }
     const sel = document.getElementById('audSuc');
-    sel.innerHTML = (USER.rol === 'admin' || !USER.sucursal ? '<option value="">Todas las sucursales</option>' : '') +
+    sel.innerHTML = '<option value="">Todas las sucursales</option>' +
       sucursalesFiltro.map(s => '<option value="' + _escAl(s.nombre) + '">' + _escAl(s.nombre) + '</option>').join('');
     if (USER.sucursal && sucursalesFiltro.some(s => s.nombre === USER.sucursal)) sel.value = USER.sucursal;
     audSemana(0);

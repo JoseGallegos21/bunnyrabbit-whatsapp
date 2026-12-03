@@ -2936,11 +2936,29 @@ app.post('/api/corte/grupos', auth, requireRole('admin', 'supervisor'), async (r
 });
 
 // ----- Bitacora de cambios del corte (gerente/supervisor y admin) -----
-// El supervisor ve solo su sucursal (si tiene una asignada); el admin puede elegir cualquiera.
+// v1.21: gerentes/supervisores y admin pueden elegir cualquier sucursal (antes el supervisor solo veia la suya).
 function _audSucursalPermitida(req) {
-  if (req.user.rol === 'supervisor' && req.user.sucursal) return req.user.sucursal;
   return req.query.sucursal || null;
 }
+
+// v1.21 · Panel de gerentes: cajas del periodo por sucursal (dias con venta, cierres, faltantes) para el
+// resumen de todas las sucursales. Los totales de venta/nomina/utilidad salen de /api/corte/semana.
+app.get('/api/corte/resumen-cajas', auth, requireRole('admin', 'supervisor'), async (req, res) => {
+  try {
+    const { desde, hasta } = req.query;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(desde || '') || !/^\d{4}-\d{2}-\d{2}$/.test(hasta || '')) return res.status(400).json({ error: 'Fechas inválidas' });
+    const dias = await _dbAll(`SELECT numero_id, COUNT(DISTINCT date(fecha)) dias_venta,
+        COUNT(DISTINCT CASE WHEN NOT EXISTS (SELECT 1 FROM corte_cierres c WHERE c.numero_id=s.numero_id AND c.fecha=date(s.fecha)) THEN date(s.fecha) END) sin_cerrar
+      FROM servicios s WHERE anulado=0 AND date(fecha) BETWEEN date(?) AND date(?) GROUP BY numero_id`, [desde, hasta]);
+    const cierres = await _dbAll(`SELECT numero_id, COUNT(*) cierres, SUM(CASE WHEN diferencia < -0.009 THEN 1 ELSE 0 END) faltantes,
+        ROUND(SUM(CASE WHEN diferencia < -0.009 THEN -diferencia ELSE 0 END), 2) monto_faltante
+      FROM corte_cierres WHERE fecha BETWEEN ? AND ? GROUP BY numero_id`, [desde, hasta]);
+    const por = {};
+    dias.forEach(d => { por[d.numero_id] = { numero_id: d.numero_id, dias_venta: d.dias_venta, sin_cerrar: d.sin_cerrar, cierres: 0, faltantes: 0, monto_faltante: 0 }; });
+    cierres.forEach(c => { por[c.numero_id] = Object.assign(por[c.numero_id] || { numero_id: c.numero_id, dias_venta: 0, sin_cerrar: 0 }, { cierres: c.cierres, faltantes: c.faltantes || 0, monto_faltante: c.monto_faltante || 0 }); });
+    res.json({ ok: true, desde, hasta, cajas: Object.values(por) });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
 // Recorre la cadena completa: cada fila debe tener el hash de su contenido y apuntar al hash de la anterior.
 async function verificarCadenaAuditoria() {
   const rows = await _dbAll('SELECT * FROM corte_auditoria ORDER BY id');

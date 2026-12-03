@@ -1,5 +1,12 @@
 # Changelog — BunnyRabbit
 
+## v1.21.0 — Gerentes ven los cortes de todas las sucursales (3 dic 2026)
+
+- Nueva pestaña **💰 Cortes** en el panel de gerentes: por semana, una fila por sucursal con vendido, servicios, efectivo/tarjeta/transferencia, gastos, nómina, pendiente de pagar, utilidad y cajas cerradas (días con venta cerrados, faltantes). Arriba, totales de todas las sucursales.
+- **Ver corte** abre el corte completo de esa sucursal (Día y Semana, igual que recepción) en modo «solo cortes» (`/?cortes=1&numero=…`), con selector de sucursal y botón para volver al panel.
+- Nuevo `GET /api/corte/resumen-cajas?desde&hasta` (gerente/admin).
+- La Auditoría de cortes deja elegir cualquier sucursal también a gerentes (antes solo veían la suya).
+
 ## v1.20.0 — Sistema de Cortes en producción (2 dic 2026)
 
 - Se libera a producción todo el Sistema de Cortes (v1.0 – v1.19.1 de la rama `feature/cortes`): palomeo con cobro, Mi corte de la técnica, corte de caja de recepción, corte semanal con nómina, pagos, gastos y utilidad, comparar semana contra el Excel (solo lectura: la app no escribe en el Excel), auditoría con cadena de hashes, bonos automáticos con el tabulador de los Acuerdos 2025 y pestaña de Grupos de bonos para gerentes.

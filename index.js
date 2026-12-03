@@ -2992,7 +2992,7 @@ app.get('/api/corte/auditoria', auth, requireRole('admin', 'supervisor'), async 
         SUM(CASE WHEN accion IN ('anular','borrar') THEN 1 ELSE 0 END) anulaciones,
         SUM(CASE WHEN entidad='cierre' AND resumen LIKE '%FALTANTE%' THEN 1 ELSE 0 END) faltantes FROM corte_auditoria WHERE ${where}`, p))[0] || {};
     const usuarios = await _dbAll(`SELECT DISTINCT usuario_id, usuario_nombre FROM corte_auditoria ${suc ? 'WHERE sucursal=?' : ''} ORDER BY usuario_nombre`, suc ? [suc] : []);
-    res.json({ ok: true, sucursal: suc, fija: req.user.rol === 'supervisor' && !!req.user.sucursal, kpis: k, por_usuario: porUsuario, usuarios, filas,
+    res.json({ ok: true, sucursal: suc, fija: false, kpis: k, por_usuario: porUsuario, usuarios, filas,
       integridad: await verificarCadenaAuditoria() });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });

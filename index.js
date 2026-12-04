@@ -4115,7 +4115,7 @@ function auditarPalomeo(req, svc) {
   const s = svc.despues;
   if (svc.creado || (svc.antes && svc.antes.anulado)) {
     return auditarCorte(req, { sucursal: s.sucursal, numero_id: s.numero_id, accion: 'crear', entidad: 'servicio', entidad_id: s.id, riesgo: 0, despues: _svFoto(s),
-      resumen: `${s.tipo_servicio === 'Producto' ? 'Venta extra en el cobro' : 'Palomeó "Vino"'} de ${_audPrim(s.tecnica_nombre)}: ${s.servicio || s.tipo_servicio || ''} ${_audM(s.precio)} (${_svPagoTxt(s)})` + (s.cliente ? ` · clienta ${s.cliente}` : '') });
+      resumen: `${s.tipo_servicio === 'Producto' ? 'Venta extra en el cobro' : /#svc\d+$/.test(s.event_id || '') ? 'Servicio adicional en el cobro' : 'Palomeó "Vino"'} de ${_audPrim(s.tecnica_nombre)}: ${s.servicio || s.tipo_servicio || ''} ${_audM(s.precio)} (${_svPagoTxt(s)})` + (s.cliente ? ` · clienta ${s.cliente}` : '') });
   }
   const a = svc.antes, fa = _svFoto(a), fb = _svFoto(s);
   const dif = Object.keys(fb).filter(k => k !== 'anulado' && String(fa[k]) !== String(fb[k]));
@@ -4125,8 +4125,9 @@ function auditarPalomeo(req, svc) {
       dif.map(k => typeof fb[k] === 'number' ? `${k} ${_audM(fa[k])} → ${_audM(fb[k])}` : `${k} "${fa[k] || '—'}" → "${fb[k] || '—'}"`).join(', ') });
 }
 // v1.22: las ventas extra de una cita (pomadas) se guardan con event_id "<cita>#extraN"
+// v1.23: los servicios adicionales de la misma cita (eyeliner, baby lips...) con "<cita>#svcN"
 const _sqlCitaYExtras = '(event_id=? OR instr(event_id, ?)=1)';
-const _paramsCitaYExtras = eventId => [eventId, eventId + '#extra'];
+const _paramsCitaYExtras = eventId => [eventId, eventId + '#'];
 async function auditarAnulacionPalomeo(req, eventId, porQue) {
   const filas = await new Promise(r => db.all(`SELECT * FROM servicios WHERE ${_sqlCitaYExtras} AND anulado=0`, _paramsCitaYExtras(eventId), (e, x) => r(x || [])));
   filas.forEach(s => auditarCorte(req, { sucursal: s.sucursal, numero_id: s.numero_id, accion: 'anular', entidad: 'servicio', entidad_id: s.id, riesgo: 2, antes: _svFoto(s),
@@ -4162,7 +4163,7 @@ app.post('/api/asistencias', auth, requireRole('tecnica', 'recepcionista', 'admi
         return res.json({ ok: true, estado });
       }
       // "Vino" con cobro: crear/actualizar el servicio del corte
-      let svc = null; const extrasSvc = [];
+      let svc = null; const extrasSvc = [], serviciosSvc = [];
       try {
         if (nz(req.body.precio) > 0) svc = await upsertServicioPalomeo(event_id, req.body, req, { sucursal, cliente, servicio, hora, fecha, tecnicaId });
         // v1.22: ventas extra del mismo cobro (pomadas u otros productos). Cada una es una linea del corte, sin comision.
@@ -4182,9 +4183,27 @@ app.post('/api/asistencias', auth, requireRole('tecnica', 'recepcionista', 'admi
               resumen: `Quitó la venta extra ${s.servicio || ''} ${_audM(s.precio)} al volver a guardar el cobro` + (s.cliente ? ` · clienta ${s.cliente}` : '') });
           }
         }
+        // v1.23: servicios adicionales de la misma cita (otro servicio de micro, con su propia comision y material)
+        if (svc && Array.isArray(req.body.servicios_extra)) {
+          const lista = req.body.servicios_extra.filter(x => x && nz(x.precio) > 0).slice(0, 10);
+          for (let i = 0; i < lista.length; i++) {
+            const x = lista[i];
+            const b = { tipo_servicio: String(x.tipo_servicio || 'Micropigmentación').slice(0, 40), servicio: String(x.servicio || '').trim().slice(0, 80) || null,
+              precio: nz(x.precio), pago_efectivo: nz(x.pago_efectivo), pago_tarjeta: nz(x.pago_tarjeta), pago_transfer: nz(x.pago_transfer), pago_anticipo: nz(x.pago_anticipo),
+              propina_tarjeta: nz(x.propina_tarjeta), propina_transfer: nz(x.propina_transfer), pigmento: x.pigmento || null, cartuchos: x.cartuchos || null,
+              observaciones: 'Servicio adicional en la misma cita' };
+            serviciosSvc.push(await upsertServicioPalomeo(event_id + '#svc' + (i + 1), b, req, { sucursal, cliente, servicio: b.servicio, hora, fecha, tecnicaId }));
+          }
+          const sobran = await new Promise(r => db.all("SELECT * FROM servicios WHERE instr(event_id, ?)=1 AND anulado=0", [event_id + '#svc'], (e, x) => r(x || [])));
+          for (const s of sobran.filter(s => !serviciosSvc.some(v => v.id === s.id))) {
+            await new Promise(r => db.run("UPDATE servicios SET anulado=1, sheet_estado='pendiente', updated_at=CURRENT_TIMESTAMP WHERE id=?", [s.id], () => r()));
+            auditarCorte(req, { sucursal: s.sucursal, numero_id: s.numero_id, accion: 'anular', entidad: 'servicio', entidad_id: s.id, riesgo: 1, antes: _svFoto(s),
+              resumen: `Quitó el servicio adicional ${s.servicio || s.tipo_servicio || ''} ${_audM(s.precio)} al volver a guardar el cobro` + (s.cliente ? ` · clienta ${s.cliente}` : '') });
+          }
+        }
       } catch (e) { console.error('[CORTE palomeo]', e.message); }
-      res.json({ ok: true, estado, servicio: svc && { id: svc.id, comision: svc.comision, tasa: svc.tasa, creado: !!svc.creado, actualizado: !!svc.actualizado }, extras: extrasSvc.length });
-      if (svc) { auditarPalomeo(req, svc); extrasSvc.forEach(x => auditarPalomeo(req, x)); programarSyncCorte(); }
+      res.json({ ok: true, estado, servicio: svc && { id: svc.id, comision: svc.comision, tasa: svc.tasa, creado: !!svc.creado, actualizado: !!svc.actualizado }, extras: extrasSvc.length, servicios_extra: serviciosSvc.length });
+      if (svc) { auditarPalomeo(req, svc); extrasSvc.forEach(x => auditarPalomeo(req, x)); serviciosSvc.forEach(x => auditarPalomeo(req, x)); programarSyncCorte(); }
       // "Vino" -> cruzar por nombre, disparar Purchase y mover a Cerrado
       procesarVinoCapi({ cliente, sucursal }, req.user.rol).catch(e => console.error('[VINO]', e.message));
     }

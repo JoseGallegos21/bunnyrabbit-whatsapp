@@ -137,6 +137,11 @@
   .cf-field label { display: block; font-size: 12px; color: #8696a0; margin-bottom: 4px; }
   .cf-input { width: 100%; background: #0f1117; border: 1px solid #2a3942; color: #e9edef; border-radius: 8px; padding: 9px 10px; font-size: 14px; }
   .cf-input:focus { outline: none; border-color: #a855f7; }
+  /* v1.23: otro servicio en la misma cita */
+  .cb-svc { border: 1px solid #2a3942; border-radius: 12px; padding: 10px 12px 2px; margin: 4px 0 10px; background: rgba(155,89,240,.05); }
+  .cb-svc-h { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; font-size: 13px; font-weight: 600; color: #c9a7ff; }
+  .cb-svc-h .x { background: transparent; border: 1px solid #2a3942; color: #f2a4a0; border-radius: 8px; width: 34px; height: 34px; cursor: pointer; font-size: 15px; }
+  .cb-mas-svc { width: 100%; margin: 2px 0 12px; padding: 10px; border: 1px dashed #9b59f0; background: transparent; color: #c9a7ff; border-radius: 10px; font-size: 14px; font-weight: 600; cursor: pointer; }
   /* v1.22: ventas extra (pomadas) en el cobro */
   .cb-extras { border-top: 1px solid #2a3942; padding-top: 10px; margin: 4px 0 10px; }
   .cb-extras-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
@@ -342,6 +347,9 @@
       <div class="cf-field"><label>Pigmento utilizado *</label><select id="cb_pigmento" class="cf-input"></select></div>
       <div class="cf-field"><label>Cartuchos utilizados</label><select id="cb_cartuchos" class="cf-input"></select></div>
     </div>
+    <!-- v1.23: otro servicio en la misma cita (eyeliner, baby lips...): mismo formulario, entra al corte con su comisión -->
+    <div id="cb_servicios"></div>
+    <button type="button" class="cb-mas-svc" onclick="agregarServicioCobro()">＋ Agregar otro servicio</button>
     <!-- v1.22: venta extra (pomadas u otros productos) que se cobran junto con la cita; entra al corte sin comisión -->
     <div class="cb-extras">
       <div class="cb-extras-h">
@@ -625,12 +633,60 @@ function abrirCobroModal(eventId, info){
   if (!g('cb_pigmento').options.length) llenarMaterialCobro();
   g('cb_pigmento').value = ''; g('cb_cartuchos').value = '';
   g('cb_extras').innerHTML = '';
+  g('cb_servicios').innerHTML = '';
   toggleMixtoCobro();
   g('cb_msg').textContent = '';
   document.getElementById('cobroModal').classList.add('open');
   setTimeout(() => g('cb_precio').focus(), 100);
 }
 function cerrarCobroModal(){ document.getElementById('cobroModal').classList.remove('open'); }
+// v1.23: otro servicio en la misma cita. Mismos campos que el principal; cada uno es su propia línea del corte con comisión.
+function agregarServicioCobro(){
+  const cont = document.getElementById('cb_servicios');
+  const op = (arr, ph) => '<option value="">' + ph + '</option>' + arr.map(v => '<option>' + v + '</option>').join('');
+  const b = document.createElement('div'); b.className = 'cb-svc';
+  b.innerHTML =
+    '<div class="cb-svc-h"><span class="sv-num"></span><button type="button" class="x" title="Quitar este servicio" onclick="this.closest(\'.cb-svc\').remove();numerarServiciosCobro()">✕</button></div>' +
+    '<div class="cf-row"><div class="cf-field"><label>Tipo</label><select class="cf-input s-tipo"><option>Micropigmentación</option><option>Pestañas</option><option>Otro</option></select></div>' +
+    '<div class="cf-field"><label>Servicio</label><input class="cf-input s-servicio" list="sv_servicios" placeholder="Ej: Eyeliner, Baby lips"></div></div>' +
+    '<div class="cf-row"><div class="cf-field"><label>Precio cobrado $</label><input class="cf-input s-precio" type="number" inputmode="decimal" placeholder="0"></div>' +
+    '<div class="cf-field"><label>¿Cómo pagó?</label><select class="cf-input s-metodo" onchange="this.closest(\'.cb-svc\').querySelector(\'.s-mixto\').style.display=this.value===\'Mixto\'?\'flex\':\'none\'">' +
+      '<option value="Efectivo">Efectivo</option><option value="Tarjeta">Tarjeta</option><option value="Transferencia">Transferencia</option><option value="Anticipo">Anticipo</option><option value="Mixto">Mixto (dividir)</option></select></div></div>' +
+    '<div class="cf-row s-mixto" style="display:none">' +
+      '<div class="cf-field"><label>Efectivo $</label><input class="cf-input s-efectivo" type="number" placeholder="0"></div>' +
+      '<div class="cf-field"><label>Tarjeta $</label><input class="cf-input s-tarjeta" type="number" placeholder="0"></div>' +
+      '<div class="cf-field"><label>Transfer $</label><input class="cf-input s-transfer" type="number" placeholder="0"></div>' +
+      '<div class="cf-field"><label>Anticipo $</label><input class="cf-input s-anticipo" type="number" placeholder="0"></div></div>' +
+    '<div class="cf-row"><div class="cf-field"><label>Propina $</label><input class="cf-input s-propina" type="number" inputmode="decimal" placeholder="0"></div>' +
+    '<div class="cf-field"><label>Propina por</label><select class="cf-input s-propmet"><option value="Tarjeta">Tarjeta</option><option value="Transferencia">Transferencia</option></select></div></div>' +
+    '<div class="cf-row"><div class="cf-field"><label>Pigmento utilizado *</label><select class="cf-input s-pigmento">' + op(PIGMENTOS, '— Elige el pigmento —') + '</select></div>' +
+    '<div class="cf-field"><label>Cartuchos utilizados</label><select class="cf-input s-cartuchos">' + op(CARTUCHOS, '— Elige —') + '</select></div></div>';
+  cont.appendChild(b);
+  numerarServiciosCobro();
+  b.querySelector('.s-servicio').focus();
+}
+function numerarServiciosCobro(){
+  document.querySelectorAll('#cb_servicios .cb-svc').forEach((b, i) => b.querySelector('.sv-num').textContent = 'Servicio ' + (i + 2));
+}
+function leerServiciosCobro(){
+  const lista = [];
+  const bloques = Array.from(document.querySelectorAll('#cb_servicios .cb-svc'));
+  for (let i = 0; i < bloques.length; i++) {
+    const b = bloques[i], q = c => b.querySelector(c), n = c => parseFloat(q(c).value) || 0, nombre = 'Servicio ' + (i + 2);
+    const precio = n('.s-precio'), servicio = q('.s-servicio').value.trim();
+    if (!precio && !servicio) continue;
+    if (precio <= 0) return { error: 'Pon el precio cobrado del ' + nombre + ' o quítalo con ✕' };
+    if (!q('.s-pigmento').value) return { error: 'Elige el pigmento del ' + nombre + ' (o NO APLICA)' };
+    const metodo = q('.s-metodo').value, pago = { pago_efectivo: 0, pago_tarjeta: 0, pago_transfer: 0, pago_anticipo: 0 };
+    if (metodo === 'Mixto') { pago.pago_efectivo = n('.s-efectivo'); pago.pago_tarjeta = n('.s-tarjeta'); pago.pago_transfer = n('.s-transfer'); pago.pago_anticipo = n('.s-anticipo'); }
+    else pago[{ 'Efectivo': 'pago_efectivo', 'Tarjeta': 'pago_tarjeta', 'Transferencia': 'pago_transfer', 'Anticipo': 'pago_anticipo' }[metodo]] = precio;
+    const prop = n('.s-propina'), propMet = q('.s-propmet').value;
+    lista.push({ tipo_servicio: q('.s-tipo').value, servicio: servicio || null, precio, ...pago,
+      propina_tarjeta: propMet === 'Tarjeta' ? prop : 0, propina_transfer: propMet === 'Transferencia' ? prop : 0,
+      pigmento: q('.s-pigmento').value, cartuchos: q('.s-cartuchos').value || null });
+  }
+  return { servicios: lista };
+}
 // v1.22: filas de venta extra (producto, precio y cómo pagó)
 function agregarExtraCobro(){
   const cont = document.getElementById('cb_extras');
@@ -658,6 +714,8 @@ async function guardarCobro(){
   const precio = parseFloat(g('cb_precio').value) || 0;
   if (precio <= 0) { g('cb_msg').innerHTML = '<span style="color:#e74c3c">Pon el precio cobrado</span>'; return; }
   if (!g('cb_pigmento').value) { g('cb_msg').innerHTML = '<span style="color:#e74c3c">Elige el pigmento utilizado (o NO APLICA)</span>'; g('cb_pigmento').focus(); return; }
+  const sv = leerServiciosCobro();
+  if (sv.error) { g('cb_msg').innerHTML = '<span style="color:#e74c3c">' + sv.error + '</span>'; return; }
   const ex = leerExtrasCobro();
   if (ex.error) { g('cb_msg').innerHTML = '<span style="color:#e74c3c">' + ex.error + '</span>'; return; }
   const metodo = g('cb_metodo').value;
@@ -678,7 +736,7 @@ async function guardarCobro(){
     cliente: g('cb_cliente').value.trim() || null, tipo_servicio: g('cb_tipo').value, servicio: g('cb_servicio').value.trim() || null,
     precio, ...pago, propina_tarjeta: propMet === 'Tarjeta' ? prop : 0, propina_transfer: propMet === 'Transferencia' ? prop : 0,
     pigmento: g('cb_pigmento').value, cartuchos: g('cb_cartuchos').value || null,
-    extras: ex.extras
+    extras: ex.extras, servicios_extra: sv.servicios
   };
   const btn = g('cb_btn'); btn.disabled = true; btn.textContent = 'Guardando...';
   const r = await api('/api/asistencias', { method: 'POST', body: JSON.stringify(body) });

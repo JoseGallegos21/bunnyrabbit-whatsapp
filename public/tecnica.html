@@ -137,6 +137,14 @@
   .cf-field label { display: block; font-size: 12px; color: #8696a0; margin-bottom: 4px; }
   .cf-input { width: 100%; background: #0f1117; border: 1px solid #2a3942; color: #e9edef; border-radius: 8px; padding: 9px 10px; font-size: 14px; }
   .cf-input:focus { outline: none; border-color: #a855f7; }
+  /* v1.22: ventas extra (pomadas) en el cobro */
+  .cb-extras { border-top: 1px solid #2a3942; padding-top: 10px; margin: 4px 0 10px; }
+  .cb-extras-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .cb-extras-h label { font-size: 12px; color: #8696a0; }
+  .cb-extra { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+  .cb-extra .cf-input { min-width: 0; }
+  .cb-extra .x { background: transparent; border: 1px solid #2a3942; color: #f2a4a0; border-radius: 8px; width: 38px; height: 38px; flex-shrink: 0; cursor: pointer; font-size: 16px; }
+  @media (max-width: 520px) { .cb-extra { flex-wrap: wrap; } .cb-extra .ex-con { flex: 1 1 100% !important; } }
   .btn-corte { background: #a855f7; border: none; color: #fff; padding: 11px 20px; border-radius: 10px; font-size: 14px; font-weight: 600; cursor: pointer; }
   .btn-corte:hover { background: #9333ea; }
   .btn-corte:disabled { opacity: .6; cursor: default; }
@@ -333,6 +341,15 @@
     <div class="cf-row">
       <div class="cf-field"><label>Pigmento utilizado *</label><select id="cb_pigmento" class="cf-input"></select></div>
       <div class="cf-field"><label>Cartuchos utilizados</label><select id="cb_cartuchos" class="cf-input"></select></div>
+    </div>
+    <!-- v1.22: venta extra (pomadas u otros productos) que se cobran junto con la cita; entra al corte sin comisión -->
+    <div class="cb-extras">
+      <div class="cb-extras-h">
+        <label>Venta extra · pomada u otro producto</label>
+        <button type="button" class="asis-btn" onclick="agregarExtraCobro()">＋ Agregar venta extra</button>
+      </div>
+      <div id="cb_extras"></div>
+      <datalist id="cb_productos"><option>Pomada</option></datalist>
     </div>
     <div style="display:flex;align-items:center;gap:12px;margin-top:6px">
       <button id="cb_btn" class="btn-corte" onclick="guardarCobro()">✓ Guardar cobro</button>
@@ -607,17 +624,42 @@ function abrirCobroModal(eventId, info){
   ['cb_efectivo','cb_tarjeta','cb_transfer','cb_anticipo'].forEach(id => g(id).value = '');
   if (!g('cb_pigmento').options.length) llenarMaterialCobro();
   g('cb_pigmento').value = ''; g('cb_cartuchos').value = '';
+  g('cb_extras').innerHTML = '';
   toggleMixtoCobro();
   g('cb_msg').textContent = '';
   document.getElementById('cobroModal').classList.add('open');
   setTimeout(() => g('cb_precio').focus(), 100);
 }
 function cerrarCobroModal(){ document.getElementById('cobroModal').classList.remove('open'); }
+// v1.22: filas de venta extra (producto, precio y cómo pagó)
+function agregarExtraCobro(){
+  const cont = document.getElementById('cb_extras');
+  const fila = document.createElement('div'); fila.className = 'cb-extra';
+  fila.innerHTML = '<input class="cf-input ex-con" list="cb_productos" value="Pomada" placeholder="Producto" style="flex:2 1 120px">' +
+    '<input class="cf-input ex-pre" type="number" inputmode="decimal" placeholder="Precio $" style="flex:1 1 90px">' +
+    '<select class="cf-input ex-met" style="flex:1 1 120px"><option value="Efectivo">Efectivo</option><option value="Tarjeta">Tarjeta</option><option value="Transferencia">Transferencia</option></select>' +
+    '<button type="button" class="x" title="Quitar" onclick="this.parentNode.remove()">✕</button>';
+  cont.appendChild(fila);
+  fila.querySelector('.ex-pre').focus();
+}
+function leerExtrasCobro(){
+  const filas = Array.from(document.querySelectorAll('#cb_extras .cb-extra'));
+  const extras = [];
+  for (const f of filas) {
+    const concepto = f.querySelector('.ex-con').value.trim(), precio = parseFloat(f.querySelector('.ex-pre').value) || 0;
+    if (!concepto && !precio) continue;
+    if (precio <= 0) return { error: 'Pon el precio de la venta extra' + (concepto ? ' (' + concepto + ')' : '') + ' o quítala con ✕' };
+    extras.push({ concepto: concepto || 'Pomada', precio, metodo: f.querySelector('.ex-met').value });
+  }
+  return { extras };
+}
 async function guardarCobro(){
   const g = id => document.getElementById(id);
   const precio = parseFloat(g('cb_precio').value) || 0;
   if (precio <= 0) { g('cb_msg').innerHTML = '<span style="color:#e74c3c">Pon el precio cobrado</span>'; return; }
   if (!g('cb_pigmento').value) { g('cb_msg').innerHTML = '<span style="color:#e74c3c">Elige el pigmento utilizado (o NO APLICA)</span>'; g('cb_pigmento').focus(); return; }
+  const ex = leerExtrasCobro();
+  if (ex.error) { g('cb_msg').innerHTML = '<span style="color:#e74c3c">' + ex.error + '</span>'; return; }
   const metodo = g('cb_metodo').value;
   const pago = { pago_efectivo: 0, pago_tarjeta: 0, pago_transfer: 0, pago_anticipo: 0 };
   if (metodo === 'Mixto') {
@@ -635,7 +677,8 @@ async function guardarCobro(){
     event_id: g('cb_event').value, fecha: g('cb_fecha').value || null, hora: '', estado: 'asistio',
     cliente: g('cb_cliente').value.trim() || null, tipo_servicio: g('cb_tipo').value, servicio: g('cb_servicio').value.trim() || null,
     precio, ...pago, propina_tarjeta: propMet === 'Tarjeta' ? prop : 0, propina_transfer: propMet === 'Transferencia' ? prop : 0,
-    pigmento: g('cb_pigmento').value, cartuchos: g('cb_cartuchos').value || null
+    pigmento: g('cb_pigmento').value, cartuchos: g('cb_cartuchos').value || null,
+    extras: ex.extras
   };
   const btn = g('cb_btn'); btn.disabled = true; btn.textContent = 'Guardando...';
   const r = await api('/api/asistencias', { method: 'POST', body: JSON.stringify(body) });

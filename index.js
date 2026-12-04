@@ -336,6 +336,8 @@ function seedCorteDefaults() {
     db.run('INSERT OR IGNORE INTO corte_sucursal_grupo (sucursal, grupo) VALUES (?, ?)', [suc, Number(g)])));
   // Productos que no pagan comision (como en el Excel: la pomada sale con $0)
   db.run("INSERT INTO corte_tasas (sucursal, tipo_servicio, tasa) SELECT NULL, 'servicio:pomada', 0 WHERE NOT EXISTS (SELECT 1 FROM corte_tasas WHERE tipo_servicio='servicio:pomada')");
+  // v1.22: ventas extra del cobro (pomadas y otros productos) van como tipo "Producto", sin comision
+  db.run("INSERT INTO corte_tasas (sucursal, tipo_servicio, tasa) SELECT NULL, 'Producto', 0 WHERE NOT EXISTS (SELECT 1 FROM corte_tasas WHERE tipo_servicio='Producto' AND sucursal IS NULL)");
   // Remocion en San Rafael: 50% para la tecnica (pedido 1-dic-2026). Aplica a "Remoción", "Remoción láser", etc.
   db.run("INSERT OR IGNORE INTO corte_tasas (sucursal, tipo_servicio, tasa) VALUES ('Caralinda San Rafael', 'servicio:remocion', 0.5)");
 }
@@ -4113,7 +4115,7 @@ function auditarPalomeo(req, svc) {
   const s = svc.despues;
   if (svc.creado || (svc.antes && svc.antes.anulado)) {
     return auditarCorte(req, { sucursal: s.sucursal, numero_id: s.numero_id, accion: 'crear', entidad: 'servicio', entidad_id: s.id, riesgo: 0, despues: _svFoto(s),
-      resumen: `Palomeó "Vino" de ${_audPrim(s.tecnica_nombre)}: ${s.servicio || s.tipo_servicio || ''} ${_audM(s.precio)} (${_svPagoTxt(s)})` + (s.cliente ? ` · clienta ${s.cliente}` : '') });
+      resumen: `${s.tipo_servicio === 'Producto' ? 'Venta extra en el cobro' : 'Palomeó "Vino"'} de ${_audPrim(s.tecnica_nombre)}: ${s.servicio || s.tipo_servicio || ''} ${_audM(s.precio)} (${_svPagoTxt(s)})` + (s.cliente ? ` · clienta ${s.cliente}` : '') });
   }
   const a = svc.antes, fa = _svFoto(a), fb = _svFoto(s);
   const dif = Object.keys(fb).filter(k => k !== 'anulado' && String(fa[k]) !== String(fb[k]));
@@ -4122,11 +4124,13 @@ function auditarPalomeo(req, svc) {
     resumen: `Corrigió el cobro de ${_audPrim(s.tecnica_nombre)} (${s.servicio || s.tipo_servicio || ''}): ` +
       dif.map(k => typeof fb[k] === 'number' ? `${k} ${_audM(fa[k])} → ${_audM(fb[k])}` : `${k} "${fa[k] || '—'}" → "${fb[k] || '—'}"`).join(', ') });
 }
+// v1.22: las ventas extra de una cita (pomadas) se guardan con event_id "<cita>#extraN"
+const _sqlCitaYExtras = '(event_id=? OR instr(event_id, ?)=1)';
+const _paramsCitaYExtras = eventId => [eventId, eventId + '#extra'];
 async function auditarAnulacionPalomeo(req, eventId, porQue) {
-  const s = await new Promise(r => db.get('SELECT * FROM servicios WHERE event_id=? AND anulado=0', [eventId], (e, x) => r(x)));
-  if (!s) return;
-  auditarCorte(req, { sucursal: s.sucursal, numero_id: s.numero_id, accion: 'anular', entidad: 'servicio', entidad_id: s.id, riesgo: 2, antes: _svFoto(s),
-    resumen: `${porQue} → se anuló el servicio de ${_audPrim(s.tecnica_nombre)}: ${s.servicio || s.tipo_servicio || ''} ${_audM(s.precio)}` + (s.cliente ? ` · clienta ${s.cliente}` : '') });
+  const filas = await new Promise(r => db.all(`SELECT * FROM servicios WHERE ${_sqlCitaYExtras} AND anulado=0`, _paramsCitaYExtras(eventId), (e, x) => r(x || [])));
+  filas.forEach(s => auditarCorte(req, { sucursal: s.sucursal, numero_id: s.numero_id, accion: 'anular', entidad: 'servicio', entidad_id: s.id, riesgo: 2, antes: _svFoto(s),
+    resumen: `${porQue} → se anuló ${s.tipo_servicio === 'Producto' ? 'la venta extra' : 'el servicio'} de ${_audPrim(s.tecnica_nombre)}: ${s.servicio || s.tipo_servicio || ''} ${_audM(s.precio)}` + (s.cliente ? ` · clienta ${s.cliente}` : '') }));
 }
 
 app.post('/api/asistencias', auth, requireRole('tecnica', 'recepcionista', 'admin', 'supervisor'), async (req, res) => {
@@ -4137,7 +4141,7 @@ app.post('/api/asistencias', auth, requireRole('tecnica', 'recepcionista', 'admi
   // Estado vacio = des-marcar (borrar la fila) + anular el servicio ligado (sale del corte)
   if (!estado) {
     await auditarAnulacionPalomeo(req, event_id, 'Desmarcó "Vino" de la cita');
-    db.run("UPDATE servicios SET anulado=1, sheet_estado='pendiente', updated_at=CURRENT_TIMESTAMP WHERE event_id = ?", [event_id], () => programarSyncCorte());
+    db.run(`UPDATE servicios SET anulado=1, sheet_estado='pendiente', updated_at=CURRENT_TIMESTAMP WHERE ${_sqlCitaYExtras}`, _paramsCitaYExtras(event_id), () => programarSyncCorte());
     return db.run('DELETE FROM asistencias WHERE event_id = ?', [event_id],
       err => err ? res.status(500).json({ error: err.message }) : res.json({ ok: true, estado: null }));
   }
@@ -4154,16 +4158,33 @@ app.post('/api/asistencias', auth, requireRole('tecnica', 'recepcionista', 'admi
       if (err) return res.status(500).json({ error: err.message });
       // "No vino": anular cualquier servicio ligado a esta cita (sale del corte)
       if (estado === 'no_asistio') {
-        db.run("UPDATE servicios SET anulado=1, sheet_estado='pendiente', updated_at=CURRENT_TIMESTAMP WHERE event_id=?", [event_id], () => programarSyncCorte());
+        db.run(`UPDATE servicios SET anulado=1, sheet_estado='pendiente', updated_at=CURRENT_TIMESTAMP WHERE ${_sqlCitaYExtras}`, _paramsCitaYExtras(event_id), () => programarSyncCorte());
         return res.json({ ok: true, estado });
       }
       // "Vino" con cobro: crear/actualizar el servicio del corte
-      let svc = null;
+      let svc = null; const extrasSvc = [];
       try {
         if (nz(req.body.precio) > 0) svc = await upsertServicioPalomeo(event_id, req.body, req, { sucursal, cliente, servicio, hora, fecha, tecnicaId });
+        // v1.22: ventas extra del mismo cobro (pomadas u otros productos). Cada una es una linea del corte, sin comision.
+        // Si el cobro se vuelve a guardar, las que ya no vienen se anulan (solo si el formulario manda la lista).
+        if (svc && Array.isArray(req.body.extras)) {
+          const lista = req.body.extras.filter(x => x && nz(x.precio) > 0).slice(0, 10);
+          for (let i = 0; i < lista.length; i++) {
+            const x = lista[i], met = x.metodo === 'Tarjeta' ? 'pago_tarjeta' : x.metodo === 'Transferencia' ? 'pago_transfer' : 'pago_efectivo';
+            const b = { tipo_servicio: 'Producto', servicio: String(x.concepto || 'Pomada').trim().slice(0, 80) || 'Pomada', precio: nz(x.precio),
+              pago_efectivo: 0, pago_tarjeta: 0, pago_transfer: 0, pago_anticipo: 0, [met]: nz(x.precio), observaciones: 'Venta extra en el cobro de la cita' };
+            extrasSvc.push(await upsertServicioPalomeo(event_id + '#extra' + (i + 1), b, req, { sucursal, cliente, servicio: b.servicio, hora, fecha, tecnicaId }));
+          }
+          const sobran = await new Promise(r => db.all("SELECT * FROM servicios WHERE instr(event_id, ?)=1 AND anulado=0", [event_id + '#extra'], (e, x) => r(x || [])));
+          for (const s of sobran.filter(s => !extrasSvc.some(v => v.id === s.id))) {
+            await new Promise(r => db.run("UPDATE servicios SET anulado=1, sheet_estado='pendiente', updated_at=CURRENT_TIMESTAMP WHERE id=?", [s.id], () => r()));
+            auditarCorte(req, { sucursal: s.sucursal, numero_id: s.numero_id, accion: 'anular', entidad: 'servicio', entidad_id: s.id, riesgo: 1, antes: _svFoto(s),
+              resumen: `Quitó la venta extra ${s.servicio || ''} ${_audM(s.precio)} al volver a guardar el cobro` + (s.cliente ? ` · clienta ${s.cliente}` : '') });
+          }
+        }
       } catch (e) { console.error('[CORTE palomeo]', e.message); }
-      res.json({ ok: true, estado, servicio: svc && { id: svc.id, comision: svc.comision, tasa: svc.tasa, creado: !!svc.creado, actualizado: !!svc.actualizado } });
-      if (svc) { auditarPalomeo(req, svc); programarSyncCorte(); }
+      res.json({ ok: true, estado, servicio: svc && { id: svc.id, comision: svc.comision, tasa: svc.tasa, creado: !!svc.creado, actualizado: !!svc.actualizado }, extras: extrasSvc.length });
+      if (svc) { auditarPalomeo(req, svc); extrasSvc.forEach(x => auditarPalomeo(req, x)); programarSyncCorte(); }
       // "Vino" -> cruzar por nombre, disparar Purchase y mover a Cerrado
       procesarVinoCapi({ cliente, sucursal }, req.user.rol).catch(e => console.error('[VINO]', e.message));
     }

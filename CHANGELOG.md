@@ -1,5 +1,12 @@
 # Changelog — BunnyRabbit
 
+## v1.22.0 — Venta extra (pomadas) en el cobro de la técnica (3 dic 2026)
+
+- En «✓ Vino — Registrar cobro» hay una sección **Venta extra · pomada u otro producto** con «＋ Agregar venta extra»: producto (Pomada por defecto), precio y cómo pagó (efectivo, tarjeta o transferencia). Se pueden agregar varias.
+- Cada venta extra entra al corte como su propia línea (tipo «Producto», sin comisión) con el mismo día, técnica y clienta de la cita: suma al total vendido y a efectivo/tarjeta/transferencia del día y de la semana.
+- Se guardan ligadas a la cita (`event_id` + `#extraN`): si se marca «No vino» o se desmarca, se anulan junto con el servicio; si el cobro se vuelve a guardar sin alguna, esa se anula. Todo queda en la auditoría.
+- Nueva regla de comisión global: tipo «Producto» = 0 %.
+
 ## v1.21.0 — Gerentes ven los cortes de todas las sucursales (3 dic 2026)
 
 - Nueva pestaña **💰 Cortes** en el panel de gerentes: por semana, una fila por sucursal con vendido, servicios, efectivo/tarjeta/transferencia, gastos, nómina, pendiente de pagar, utilidad y cajas cerradas (días con venta cerrados, faltantes). Arriba, totales de todas las sucursales.

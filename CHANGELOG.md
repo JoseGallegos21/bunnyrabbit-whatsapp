@@ -1,5 +1,11 @@
 # Changelog — BunnyRabbit
 
+## v1.23.0 — Otro servicio en la misma cita (4 dic 2026)
+
+- En «✓ Vino — Registrar cobro» hay un botón **«＋ Agregar otro servicio»** que agrega un bloque completo igual al principal (tipo, servicio, precio, cómo pagó —incluye Mixto—, propina, pigmento y cartuchos), para cuando en la misma cita se hace otro servicio de micro (eyeliner, baby lips…). Se pueden agregar varios y quitar con ✕.
+- Cada servicio adicional entra al corte como su propia línea **con su comisión** (misma regla de tasas que el principal) y su material, ligado a la cita con `event_id` + `#svcN`.
+- «No vino» o desmarcar anula también los servicios adicionales; si el cobro se vuelve a guardar sin alguno, ese se anula. La auditoría lo registra como «Servicio adicional en el cobro».
+
 ## v1.22.0 — Venta extra (pomadas) en el cobro de la técnica (3 dic 2026)
 
 - En «✓ Vino — Registrar cobro» hay una sección **Venta extra · pomada u otro producto** con «＋ Agregar venta extra»: producto (Pomada por defecto), precio y cómo pagó (efectivo, tarjeta o transferencia). Se pueden agregar varias.

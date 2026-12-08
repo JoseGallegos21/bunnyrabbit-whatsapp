@@ -1,5 +1,9 @@
 # Changelog — BunnyRabbit
 
+## v1.24.0 — Botón «💰 Corte del día» para gerentes (7 dic 2026)
+
+- En el panel de gerentes, arriba a la derecha, hay un botón **💰 Corte del día** que abre directo el corte de su sucursal igual que lo ve recepción (Día y Semana, servicios, egresos, cuadre de caja, registrar servicio). Desde ahí puede cambiar de sucursal y regresar al panel. Antes había que entrar a la pestaña 💰 Cortes → Ver corte.
+
 ## v1.23.0 — Otro servicio en la misma cita (4 dic 2026)
 
 - En «✓ Vino — Registrar cobro» hay un botón **«＋ Agregar otro servicio»** que agrega un bloque completo igual al principal (tipo, servicio, precio, cómo pagó —incluye Mixto—, propina, pigmento y cartuchos), para cuando en la misma cita se hace otro servicio de micro (eyeliner, baby lips…). Se pueden agregar varios y quitar con ✕.

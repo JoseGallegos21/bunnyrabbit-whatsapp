@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>API de prospectos · BunnyRabbit</title>
+<meta name="description" content="Cómo mandar prospectos de un sitio web a BunnyRabbit: claves, endpoint, campos, errores y ejemplos.">
+<style>
+  :root{
+    --tinta:#14211f; --suave:#56676a; --tenue:#8a989a; --linea:#dfe7e5; --fondo:#ffffff; --panel:#f4f8f7; --acento:#075e54; --acento2:#0a7d6f;
+    --acento-bg:#e5f3f0; --codigo-bg:#0f1a1d; --codigo-tx:#d7e6e3; --codigo-com:#7f9a96; --codigo-str:#9fe0c4; --codigo-key:#f2c98a;
+    --ok:#1f7a45; --ok-bg:#e7f5ec; --mal:#b3261e; --mal-bg:#fdecea; --ojo:#8a5a00; --ojo-bg:#fff6e0;
+  }
+  @media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+    --tinta:#e3eceb; --suave:#a6b6b5; --tenue:#7d8f8e; --linea:#24312f; --fondo:#0e1515; --panel:#141f1f; --acento:#4fc3a8; --acento2:#6fd3bb;
+    --acento-bg:#123029; --codigo-bg:#0a1112; --ok:#6fd39a; --ok-bg:#12291d; --mal:#ff8a80; --mal-bg:#2e1514; --ojo:#f2c46b; --ojo-bg:#2b2310; } }
+  :root[data-theme="dark"]{
+    --tinta:#e3eceb; --suave:#a6b6b5; --tenue:#7d8f8e; --linea:#24312f; --fondo:#0e1515; --panel:#141f1f; --acento:#4fc3a8; --acento2:#6fd3bb;
+    --acento-bg:#123029; --codigo-bg:#0a1112; --ok:#6fd39a; --ok-bg:#12291d; --mal:#ff8a80; --mal-bg:#2e1514; --ojo:#f2c46b; --ojo-bg:#2b2310; }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth;scroll-padding-top:16px}
+  body{margin:0;background:var(--fondo);color:var(--tinta);font:15px/1.62 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;-webkit-font-smoothing:antialiased}
+  a{color:var(--acento2)}
+  code,pre,kbd{font-family:ui-monospace,"Cascadia Code","SFMono-Regular",Consolas,monospace}
+  :not(pre)>code{background:var(--panel);border:1px solid var(--linea);border-radius:5px;padding:.05em .35em;font-size:.88em}
+  .marco{display:grid;grid-template-columns:250px minmax(0,1fr);max-width:1180px;margin:0 auto}
+  nav.indice{position:sticky;top:0;align-self:start;height:100vh;overflow:auto;padding:28px 18px 28px 24px;border-right:1px solid var(--linea)}
+  .marca{display:flex;align-items:center;gap:8px;font-weight:700;color:var(--acento);font-size:15px;margin-bottom:4px}
+  .marca small{font-weight:600;color:var(--tenue);font-size:11px;border:1px solid var(--linea);border-radius:99px;padding:0 7px}
+  .sub{font-size:12px;color:var(--tenue);margin-bottom:22px}
+  nav.indice h4{font-size:11px;letter-spacing:.07em;text-transform:uppercase;color:var(--tenue);margin:18px 0 6px}
+  nav.indice a{display:block;color:var(--suave);text-decoration:none;font-size:13.5px;padding:4px 8px;border-radius:6px;margin-left:-8px}
+  nav.indice a:hover,nav.indice a:focus-visible{background:var(--panel);color:var(--tinta);outline:none}
+  main{padding:36px 48px 80px;min-width:0}
+  header.top{padding-bottom:22px;border-bottom:1px solid var(--linea);margin-bottom:8px}
+  h1{font-size:32px;line-height:1.2;margin:0 0 10px;letter-spacing:-.01em;text-wrap:balance}
+  .lead{font-size:17px;color:var(--suave);max-width:68ch;margin:0}
+  section{padding-top:30px}
+  h2{font-size:22px;margin:0 0 10px;letter-spacing:-.005em;text-wrap:balance}
+  h3{font-size:16px;margin:24px 0 6px}
+  p,li{max-width:72ch}
+  .metodo{display:inline-flex;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--linea);border-radius:8px;padding:8px 12px;font-family:ui-monospace,Consolas,monospace;font-size:14px;margin:4px 0 12px;max-width:100%;overflow-x:auto}
+  .verbo{font-weight:700;font-size:12px;border-radius:5px;padding:2px 7px;color:#fff;background:var(--acento)}
+  .verbo.get{background:#3466c2}
+  .pasos{counter-reset:p;list-style:none;padding:0;margin:12px 0}
+  .pasos li{counter-increment:p;position:relative;padding-left:40px;margin:0 0 12px}
+  .pasos li::before{content:counter(p);position:absolute;left:0;top:0;width:27px;height:27px;border-radius:50%;background:var(--acento);color:#fff;font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center}
+  .tabla{overflow-x:auto;margin:10px 0 18px;border:1px solid var(--linea);border-radius:10px}
+  table{border-collapse:collapse;width:100%;font-size:14px}
+  th{text-align:left;font-size:11.5px;letter-spacing:.05em;text-transform:uppercase;color:var(--tenue);background:var(--panel);font-weight:600}
+  th,td{padding:9px 12px;border-bottom:1px solid var(--linea);vertical-align:top}
+  tr:last-child td{border-bottom:none}
+  td code{white-space:nowrap}
+  .req{color:var(--mal);font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase}
+  .opc{color:var(--tenue);font-size:11px;letter-spacing:.04em;text-transform:uppercase}
+  .aviso{border-left:3px solid var(--acento);background:var(--acento-bg);padding:11px 14px;border-radius:0 8px 8px 0;margin:14px 0;font-size:14.5px}
+  .aviso.ojo{border-left-color:var(--ojo);background:var(--ojo-bg)}
+  .aviso.mal{border-left-color:var(--mal);background:var(--mal-bg)}
+  .aviso b:first-child{display:block;margin-bottom:2px}
+  .bloque{position:relative;margin:10px 0 18px}
+  .bloque .rotulo{display:flex;justify-content:space-between;align-items:center;background:#16262a;color:#9db5b1;font-size:12px;padding:6px 12px;border-radius:9px 9px 0 0;font-family:ui-monospace,Consolas,monospace}
+  pre{margin:0;background:var(--codigo-bg);color:var(--codigo-tx);padding:14px 16px;border-radius:0 0 9px 9px;overflow-x:auto;font-size:13px;line-height:1.55;tab-size:2}
+  .bloque.solo pre{border-radius:9px}
+  .copiar{background:transparent;border:1px solid #33494d;color:#b9cfcb;border-radius:6px;font-size:11.5px;padding:2px 9px;cursor:pointer}
+  .copiar:hover,.copiar:focus-visible{background:#24393d;outline:none;color:#fff}
+  .c{color:var(--codigo-com)} .s{color:var(--codigo-str)} .k{color:var(--codigo-key)}
+  .pestanas{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--linea);margin-top:12px}
+  .pestanas button{border:none;background:none;color:var(--suave);font:inherit;font-size:13.5px;padding:8px 12px;border-bottom:2px solid transparent;cursor:pointer;margin-bottom:-1px}
+  .pestanas button[aria-selected="true"]{color:var(--acento);border-bottom-color:var(--acento);font-weight:600}
+  .pestanas button:focus-visible{outline:2px solid var(--acento2);outline-offset:-2px;border-radius:4px}
+  .panel-ej{display:none;padding-top:4px}
+  .panel-ej.on{display:block}
+  .chip{display:inline-block;font-size:12px;font-weight:600;border-radius:99px;padding:1px 9px;font-family:ui-monospace,Consolas,monospace}
+  .chip.ok{background:var(--ok-bg);color:var(--ok)} .chip.mal{background:var(--mal-bg);color:var(--mal)} .chip.ojo{background:var(--ojo-bg);color:var(--ojo)}
+  .dos{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .tarjeta{border:1px solid var(--linea);border-radius:10px;padding:14px 16px;background:var(--fondo)}
+  .tarjeta h3{margin-top:0}
+  .tema{position:fixed;right:16px;bottom:16px;border:1px solid var(--linea);background:var(--panel);color:var(--suave);border-radius:99px;padding:6px 12px;font-size:12.5px;cursor:pointer}
+  footer{margin-top:48px;padding-top:18px;border-top:1px solid var(--linea);font-size:13px;color:var(--tenue)}
+  .menu-movil{display:none}
+  @media (max-width:860px){
+    .marco{grid-template-columns:1fr}
+    nav.indice{position:static;height:auto;border-right:none;border-bottom:1px solid var(--linea);padding:16px}
+    nav.indice .lista{display:none}
+    nav.indice.abierto .lista{display:block}
+    .menu-movil{display:inline-block;border:1px solid var(--linea);background:var(--panel);color:var(--tinta);border-radius:8px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer}
+    main{padding:22px 16px 60px}
+    h1{font-size:26px}
+    .dos{grid-template-columns:1fr}
+  }
+  @media (prefers-reduced-motion: reduce){ html{scroll-behavior:auto} }
+  @media print{
+    nav.indice,.tema,.copiar,.pestanas{display:none!important} .marco{display:block} main{padding:0} body{font-size:13px}
+    .panel-ej{display:block!important} .panel-ej::before{content:attr(data-titulo);display:block;font-weight:700;margin:14px 0 4px;break-after:avoid}
+    section{break-inside:auto;padding-top:20px} h2,h3,.metodo,.rotulo{break-after:avoid} .bloque .rotulo{break-after:avoid}
+    .aviso,.tarjeta,tr{break-inside:avoid} .tabla{break-inside:auto} pre{white-space:pre-wrap;word-break:break-word;font-size:11.5px}
+  }
+</style>
+</head>
+<body>
+<div class="marco">
+  <nav class="indice" id="indice" aria-label="Contenido">
+    <div class="marca">🐰 BunnyRabbit <small>API v1</small></div>
+    <div class="sub">Prospectos desde sitios web</div>
+    <button class="menu-movil" onclick="document.getElementById('indice').classList.toggle('abierto')">☰ Contenido</button>
+    <div class="lista">
+      <h4>Empezar</h4>
+      <a href="#que-es">Qué hace</a>
+      <a href="#rapido">Inicio rápido</a>
+      <a href="#claves">Claves de API</a>
+      <h4>Referencia</h4>
+      <a href="#leads">POST /api/v1/leads</a>
+      <a href="#campos">Campos</a>
+      <a href="#respuestas">Respuestas</a>
+      <a href="#errores">Errores</a>
+      <a href="#ping">GET /api/v1/ping</a>
+      <a href="#que-pasa">Qué pasa con el prospecto</a>
+      <h4>Ejemplos</h4>
+      <a href="#ejemplos">Servidor (cURL, Node, PHP, Python)</a>
+      <a href="#html">Formulario HTML sin código</a>
+      <a href="#navegador">Formulario con JavaScript</a>
+      <a href="#plataformas">WordPress, Wix, Zapier y Make</a>
+      <h4>Más</h4>
+      <a href="#meta">Meta: Pixel y CAPI</a>
+      <a href="#repetidos">Repetidos y reintentos</a>
+      <a href="#limites">Límites y seguridad</a>
+      <a href="#telefonos">Formatos de teléfono</a>
+      <a href="#versiones">Versiones</a>
+    </div>
+  </nav>
+
+  <main>
+    <header class="top">
+      <h1>API de prospectos</h1>
+      <p class="lead">Manda a BunnyRabbit los prospectos que llenan un formulario en tu sitio web, tu landing o cualquier herramienta. Cada prospecto llega a la sucursal correcta, listo para que recepción le escriba por WhatsApp.</p>
+    </header>
+
+    <section id="que-es">
+      <h2>Qué hace</h2>
+      <p>Tu sitio manda los datos del formulario (nombre, teléfono y lo que quieras agregar) a una sola dirección. BunnyRabbit:</p>
+      <ul>
+        <li>Crea el contacto en la sucursal de la clave, en etapa <b>Nuevo</b>, o actualiza el que ya existía con ese teléfono.</li>
+        <li>Le pone la etiqueta de la clave (por defecto <b>Web</b>) y guarda el servicio, el mensaje, la página y los datos de campaña (UTM).</li>
+        <li>Avisa a recepción en el chat del contacto, para que le escriba por WhatsApp.</li>
+        <li>Arranca las automatizaciones con el disparador <i>“Llega un prospecto de la web”</i>.</li>
+        <li>Si la clave lo tiene activado, manda el evento <b>Lead</b> a Meta para atribuir la campaña.</li>
+      </ul>
+      <div class="metodo"><span class="verbo">POST</span><span>https://bunnyrabbit.lat/api/v1/leads</span></div>
+    </section>
+
+    <section id="rapido">
+      <h2>Inicio rápido</h2>
+      <ol class="pasos">
+        <li><b>Pide una clave.</b> El administrador de BunnyRabbit la crea en <i>Admin → 🔌 API web → Nueva clave</i> y elige a qué sucursal llegan los prospectos.</li>
+        <li><b>Prueba sin guardar nada.</b> Manda un prospecto con <code>"prueba": true</code>: la API valida los datos y responde qué haría, sin crear contactos ni avisar a nadie.</li>
+        <li><b>Quita <code>prueba</code> y conecta tu formulario.</b> Cada envío aparece en <i>Admin → 🔌 API web → Últimos prospectos recibidos</i>.</li>
+      </ol>
+      <div class="bloque"><div class="rotulo"><span>cURL · prueba</span><button class="copiar">Copiar</button></div><pre>curl -X POST https://bunnyrabbit.lat/api/v1/leads \
+  -H <span class="s">"Authorization: Bearer br_sk_TU_CLAVE"</span> \
+  -H <span class="s">"Content-Type: application/json"</span> \
+  -d <span class="s">'{"nombre":"Ana López","telefono":"5512345678","servicio":"Microblading","prueba":true}'</span></pre></div>
+      <div class="bloque"><div class="rotulo"><span>Respuesta</span><button class="copiar">Copiar</button></div><pre>{
+  <span class="k">"ok"</span>: true,
+  <span class="k">"prueba"</span>: true,
+  <span class="k">"mensaje"</span>: <span class="s">"Modo prueba: los datos son válidos y NO se guardó nada."</span>,
+  <span class="k">"resultado"</span>: <span class="s">"crearia"</span>,
+  <span class="k">"sucursal"</span>: <span class="s">"Caralinda San Rafael"</span>,
+  <span class="k">"etiquetas"</span>: [<span class="s">"Web"</span>],
+  <span class="k">"enviaria_a_meta"</span>: false
+}</pre></div>
+    </section>
+
+    <section id="claves">
+      <h2>Claves de API</h2>
+      <p>Cada clave pertenece a <b>una sucursal</b>: todos los prospectos que lleguen con ella son para esa sucursal. Si tienes varias sucursales o varios sitios, usa una clave para cada uno; así sabrás de dónde vino cada prospecto.</p>
+      <div class="dos">
+        <div class="tarjeta">
+          <h3>Secreta · <code>br_sk_…</code></h3>
+          <p>Para usar <b>desde un servidor</b>: el backend de tu sitio, Zapier, Make o un webhook de WordPress o Wix. Es la recomendada.</p>
+          <p style="margin-bottom:0">Si se usa desde un navegador, la API la rechaza (<code>clave_secreta_en_navegador</code>), porque quedaría a la vista de cualquiera.</p>
+        </div>
+        <div class="tarjeta">
+          <h3>Pública · <code>br_pk_…</code></h3>
+          <p>Para un formulario que se manda <b>desde el navegador</b> (HTML o JavaScript). Puede ir en el código de la página.</p>
+          <p style="margin-bottom:0">Solo funciona desde los <b>dominios permitidos</b> de la clave y acepta hasta 30 prospectos por minuto.</p>
+        </div>
+      </div>
+      <h3>Cómo mandar la clave</h3>
+      <div class="tabla"><table>
+        <tr><th>Dónde</th><th>Ejemplo</th><th>Cuándo</th></tr>
+        <tr><td>Encabezado <code>Authorization</code></td><td><code>Authorization: Bearer br_sk_…</code></td><td>Siempre que puedas (recomendado).</td></tr>
+        <tr><td>Encabezado <code>X-API-Key</code></td><td><code>X-API-Key: br_sk_…</code></td><td>Si tu herramienta no permite <code>Authorization</code>.</td></tr>
+        <tr><td>Campo <code>api_key</code> del cuerpo</td><td><code>&lt;input type="hidden" name="api_key" value="br_pk_…"&gt;</code></td><td>Formularios HTML con clave pública.</td></tr>
+        <tr><td>Parámetro <code>?api_key=</code></td><td><code>/api/v1/leads?api_key=br_sk_…</code></td><td>Solo si la herramienta no deja poner encabezados (algunos webhooks). La URL puede quedar en registros: úsalo como último recurso.</td></tr>
+      </table></div>
+      <div class="aviso ojo"><b>La clave se muestra una sola vez.</b> BunnyRabbit solo guarda una huella de la clave, así que no se puede recuperar. Si se pierde o se filtra, el administrador la revoca y crea otra: la revocada deja de funcionar de inmediato.</div>
+    </section>
+
+    <section id="leads">
+      <h2>Mandar un prospecto</h2>
+      <div class="metodo"><span class="verbo">POST</span><span>/api/v1/leads</span></div>
+      <p>Acepta el cuerpo como <code>application/json</code> (recomendado) o como formulario HTML <code>application/x-www-form-urlencoded</code>. Máximo 20 KB por prospecto.</p>
+      <div class="bloque"><div class="rotulo"><span>JSON completo</span><button class="copiar">Copiar</button></div><pre>{
+  <span class="k">"nombre"</span>: <span class="s">"Ana López Ruiz"</span>,
+  <span class="k">"telefono"</span>: <span class="s">"55 1234 5678"</span>,
+  <span class="k">"email"</span>: <span class="s">"ana@correo.com"</span>,
+  <span class="k">"servicio"</span>: <span class="s">"Microblading"</span>,
+  <span class="k">"mensaje"</span>: <span class="s">"¿Tienen lugar el sábado?"</span>,
+  <span class="k">"utm_source"</span>: <span class="s">"facebook"</span>,
+  <span class="k">"utm_medium"</span>: <span class="s">"cpc"</span>,
+  <span class="k">"utm_campaign"</span>: <span class="s">"microblading-diciembre"</span>,
+  <span class="k">"pagina_url"</span>: <span class="s">"https://caralinda.mx/microblading?utm_source=facebook"</span>,
+  <span class="k">"fbc"</span>: <span class="s">"fb.1.1733800000000.IwAR..."</span>,
+  <span class="k">"fbp"</span>: <span class="s">"fb.1.1733700000000.123456789"</span>,
+  <span class="k">"event_id"</span>: <span class="s">"lead-8f3a2c"</span>,
+  <span class="k">"etiquetas"</span>: [<span class="s">"Promo diciembre"</span>],
+  <span class="k">"campos"</span>: { <span class="k">"horario_preferido"</span>: <span class="s">"tarde"</span> }
+}</pre></div>
+    </section>
+
+    <section id="campos">
+      <h2>Campos</h2>
+      <p>Solo <code>nombre</code> y <code>telefono</code> son obligatorios. La API también entiende los nombres en inglés que usan muchos formularios (columna “También acepta”).</p>
+      <div class="tabla"><table>
+        <tr><th style="width:24%">Campo</th><th style="width:15%"></th><th>Descripción</th><th style="width:20%">También acepta</th></tr>
+        <tr><td><code>nombre</code></td><td><span class="req">Obligatorio</span></td><td>Nombre de la persona, de 2 a 120 caracteres.</td><td><code>name</code>, <code>full_name</code></td></tr>
+        <tr><td><code>telefono</code></td><td><span class="req">Obligatorio</span></td><td>Celular. En México, 10 dígitos; puede llevar espacios, guiones o <code>+52</code>. Ver <a href="#telefonos">formatos</a>.</td><td><code>phone</code>, <code>tel</code>, <code>celular</code>, <code>whatsapp</code></td></tr>
+        <tr><td><code>email</code></td><td><span class="opc">Opcional</span></td><td>Correo. Mejora la atribución en Meta.</td><td><code>correo</code></td></tr>
+        <tr><td><code>servicio</code></td><td><span class="opc">Opcional</span></td><td>Servicio que le interesa (máx. 120).</td><td><code>service</code>, <code>interes</code></td></tr>
+        <tr><td><code>mensaje</code></td><td><span class="opc">Opcional</span></td><td>Lo que escribió en el formulario (máx. 2,000).</td><td><code>message</code>, <code>comentarios</code></td></tr>
+        <tr><td><code>utm_source</code>, <code>utm_medium</code>, <code>utm_campaign</code>, <code>utm_content</code>, <code>utm_term</code></td><td><span class="opc">Opcional</span></td><td>Datos de la campaña, tomados de la URL de la página. Se guarda la <b>primera</b> campaña por la que llegó el contacto.</td><td></td></tr>
+        <tr><td><code>pagina_url</code></td><td><span class="opc">Opcional</span></td><td>Página donde llenó el formulario. Con clave pública, si no la mandas se toma del navegador.</td><td><code>page_url</code>, <code>url</code></td></tr>
+        <tr><td><code>fbc</code>, <code>fbp</code></td><td><span class="opc">Opcional</span></td><td>Cookies <code>_fbc</code> y <code>_fbp</code> del Pixel de Meta. Ver <a href="#meta">Meta</a>.</td><td></td></tr>
+        <tr><td><code>fbclid</code>, <code>gclid</code></td><td><span class="opc">Opcional</span></td><td>Identificadores de clic de Meta y Google, si los tienes de la URL.</td><td></td></tr>
+        <tr><td><code>event_id</code></td><td><span class="opc">Opcional</span></td><td>Identificador único del envío (máx. 100). Sirve para no duplicar el Lead con el Pixel y para <a href="#repetidos">reintentos seguros</a>.</td><td></td></tr>
+        <tr><td><code>client_ip</code>, <code>client_user_agent</code></td><td><span class="opc">Opcional</span></td><td>Solo con clave secreta: IP y navegador del visitante, para Meta. Con clave pública se toman solos.</td><td><code>ip</code>, <code>user_agent</code></td></tr>
+        <tr><td><code>etiquetas</code></td><td><span class="opc">Opcional</span></td><td>Lista (o texto separado por comas) de hasta 10 etiquetas <b>que ya existan</b> en BunnyRabbit. Las que no existen se ignoran.</td><td><code>tags</code></td></tr>
+        <tr><td><code>campos</code></td><td><span class="opc">Opcional</span></td><td>Objeto con hasta 20 datos extra del formulario (cada valor máx. 500). Se guardan con el contacto.</td><td></td></tr>
+        <tr><td><code>prueba</code></td><td><span class="opc">Opcional</span></td><td><code>true</code> para validar sin guardar nada. También como <code>?prueba=1</code> o encabezado <code>X-Prueba: 1</code>.</td><td></td></tr>
+        <tr><td><code>_gotcha</code></td><td><span class="opc">Opcional</span></td><td>Trampa para bots: un campo oculto que una persona nunca llena. Si llega con algo, se responde “ok” pero no se guarda.</td><td></td></tr>
+        <tr><td><code>redirect_url</code>, <code>redirect_error_url</code></td><td><span class="opc">Opcional</span></td><td>Solo formularios HTML: a dónde regresar al visitante si todo salió bien o si hubo un error. Deben ser de un dominio permitido de la clave.</td><td></td></tr>
+      </table></div>
+      <div class="aviso"><b>La sucursal la decide la clave.</b> No hace falta mandar la sucursal: la clave ya sabe a cuál pertenece. Si el teléfono ya era contacto de otra sucursal, se queda en esa sucursal (es donde ya la atienden).</div>
+    </section>
+
+    <section id="respuestas">
+      <h2>Respuestas</h2>
+      <p>Todas las respuestas son JSON con <code>"ok": true</code> o <code>"ok": false</code>.</p>
+      <div class="tabla"><table>
+        <tr><th style="width:14%">Código</th><th style="width:20%"><code>resultado</code></th><th>Qué significa</th></tr>
+        <tr><td><span class="chip ok">201</span></td><td><code>creado</code></td><td>Contacto nuevo registrado.</td></tr>
+        <tr><td><span class="chip ok">200</span></td><td><code>actualizado</code></td><td>El teléfono ya existía: se agregó la información de la web al mismo contacto (no se duplica).</td></tr>
+        <tr><td><span class="chip ok">200</span></td><td><code>duplicado</code></td><td>Este mismo prospecto ya había llegado hace menos de 10 minutos (o con el mismo <code>event_id</code> en 24 horas). No se volvió a registrar.</td></tr>
+        <tr><td><span class="chip ok">200</span></td><td><code>crearia</code> / <code>actualizaria</code></td><td>Modo prueba: así se hubiera registrado. No se guardó nada.</td></tr>
+      </table></div>
+      <div class="bloque"><div class="rotulo"><span>201 · creado</span><button class="copiar">Copiar</button></div><pre>{
+  <span class="k">"ok"</span>: true,
+  <span class="k">"resultado"</span>: <span class="s">"creado"</span>,
+  <span class="k">"contacto_id"</span>: 18342,
+  <span class="k">"sucursal"</span>: <span class="s">"Caralinda San Rafael"</span>,
+  <span class="k">"etiquetas"</span>: [<span class="s">"Web"</span>, <span class="s">"Promo diciembre"</span>],
+  <span class="k">"meta"</span>: <span class="s">"enviando"</span>,
+  <span class="k">"mensaje"</span>: <span class="s">"Prospecto registrado."</span>
+}</pre></div>
+      <p><code>meta</code> dice si el Lead se manda a Meta: <code>enviando</code> (sale enseguida, sin hacer esperar a tu sitio) o <code>desactivado</code> (la clave no lo tiene activado).</p>
+    </section>
+
+    <section id="errores">
+      <h2>Errores</h2>
+      <p>Los errores traen un <code>codigo</code> fijo (para tu programa) y un <code>mensaje</code> en español (para mostrar o registrar).</p>
+      <div class="bloque"><div class="rotulo"><span>422 · datos inválidos</span><button class="copiar">Copiar</button></div><pre>{
+  <span class="k">"ok"</span>: false,
+  <span class="k">"error"</span>: {
+    <span class="k">"codigo"</span>: <span class="s">"datos_invalidos"</span>,
+    <span class="k">"mensaje"</span>: <span class="s">"Revisa los campos marcados."</span>,
+    <span class="k">"campos"</span>: [
+      { <span class="k">"campo"</span>: <span class="s">"telefono"</span>, <span class="k">"mensaje"</span>: <span class="s">"No es un teléfono válido. Usa 10 dígitos (México) o el número con lada internacional."</span> }
+    ]
+  }
+}</pre></div>
+      <div class="tabla"><table>
+        <tr><th style="width:11%">HTTP</th><th style="width:30%"><code>codigo</code></th><th>Qué pasó y qué hacer</th></tr>
+        <tr><td><span class="chip mal">401</span></td><td><code>falta_clave</code></td><td>No llegó la clave. Mándala en <code>Authorization: Bearer …</code>.</td></tr>
+        <tr><td><span class="chip mal">401</span></td><td><code>clave_invalida</code></td><td>La clave está mal escrita, no existe o fue revocada. Pide una nueva al administrador.</td></tr>
+        <tr><td><span class="chip mal">403</span></td><td><code>origen_no_permitido</code></td><td>Clave pública usada desde un dominio que no está en su lista. El administrador puede agregar el dominio.</td></tr>
+        <tr><td><span class="chip mal">403</span></td><td><code>clave_secreta_en_navegador</code></td><td>Se usó una clave secreta desde un navegador. Usa una clave pública, o manda el prospecto desde tu servidor.</td></tr>
+        <tr><td><span class="chip mal">413</span></td><td><code>demasiado_grande</code></td><td>El prospecto pesa más de 20 KB. Recorta <code>mensaje</code> o <code>campos</code>.</td></tr>
+        <tr><td><span class="chip mal">422</span></td><td><code>datos_invalidos</code></td><td>Falta o está mal un campo; <code>campos</code> dice cuál. Corrige y vuelve a mandar.</td></tr>
+        <tr><td><span class="chip ojo">429</span></td><td><code>demasiadas_peticiones</code></td><td>Se pasó el límite por minuto. Espera los segundos que indica el encabezado <code>Retry-After</code> y reintenta.</td></tr>
+        <tr><td><span class="chip ojo">500</span></td><td><code>error_interno</code></td><td>Falla de nuestro lado. Reintenta en unos minutos con el mismo <code>event_id</code> para no duplicar.</td></tr>
+      </table></div>
+    </section>
+
+    <section id="ping">
+      <h2>Comprobar la clave</h2>
+      <div class="metodo"><span class="verbo get">GET</span><span>/api/v1/ping</span></div>
+      <p>Confirma que la clave funciona y dice a qué sucursal llegan los prospectos. No guarda nada.</p>
+      <div class="bloque"><div class="rotulo"><span>cURL</span><button class="copiar">Copiar</button></div><pre>curl https://bunnyrabbit.lat/api/v1/ping -H <span class="s">"Authorization: Bearer br_sk_TU_CLAVE"</span>
+
+<span class="c"># {"ok":true,"mensaje":"Clave válida","clave":{"nombre":"Landing San Rafael","tipo":"secreta","sucursal":"Caralinda San Rafael","envia_a_meta":true}}</span></pre></div>
+    </section>
+
+    <section id="que-pasa">
+      <h2>Qué pasa con el prospecto</h2>
+      <div class="tabla"><table>
+        <tr><th style="width:28%">En BunnyRabbit</th><th>Qué se ve</th></tr>
+        <tr><td><b>Contacto</b></td><td>Etapa <b>Nuevo</b>, prioridad Alta, origen <i>web</i>, con correo, servicio de interés, campaña y página. Si ya existía, se agrega una nota con lo que mandó y, si estaba en <b>Perdido</b>, regresa a <b>Nuevo</b>.</td></tr>
+        <tr><td><b>Chat de recepción</b></td><td>Aparece arriba, marcado como no leído, con un aviso “🌐 Prospecto desde la web” que resume lo que llenó. Como la persona aún no escribe por WhatsApp, recepción le escribe con una <b>plantilla</b>.</td></tr>
+        <tr><td><b>Etiquetas</b></td><td>La de la clave (por defecto <b>Web</b>) y las de <code>etiquetas</code> que ya existan. Cada etiqueta nueva también dispara las automatizaciones de “Se añade una etiqueta”.</td></tr>
+        <tr><td><b>Automatizaciones</b></td><td>Las activas con el disparador <i>“Llega un prospecto de la web”</i>, por ejemplo, mandar una plantilla de bienvenida. Respetan la sucursal y no inscriben dos veces al mismo contacto en 24 horas.</td></tr>
+        <tr><td><b>Meta</b></td><td>Si la clave lo tiene activado, el evento <b>Lead</b> con los datos de la persona cifrados. Aparece en <i>Admin → Facebook CAPI → Historial</i>.</td></tr>
+        <tr><td><b>Registro</b></td><td>Cada envío (también las pruebas, errores y spam bloqueado) queda en <i>Admin → 🔌 API web → Últimos prospectos recibidos</i>.</td></tr>
+      </table></div>
+    </section>
+
+    <section id="ejemplos">
+      <h2>Ejemplos desde un servidor</h2>
+      <p>Con clave <b>secreta</b>. Guarda la clave en una variable de entorno, nunca en el código que ve el visitante.</p>
+      <div class="pestanas" role="tablist" data-grupo="srv">
+        <button role="tab" aria-selected="true" data-p="srv-curl">cURL</button>
+        <button role="tab" aria-selected="false" data-p="srv-node">Node.js</button>
+        <button role="tab" aria-selected="false" data-p="srv-php">PHP</button>
+        <button role="tab" aria-selected="false" data-p="srv-py">Python</button>
+      </div>
+      <div class="panel-ej on" id="srv-curl" data-titulo="cURL"><div class="bloque"><div class="rotulo"><span>cURL</span><button class="copiar">Copiar</button></div><pre>curl -X POST https://bunnyrabbit.lat/api/v1/leads \
+  -H <span class="s">"Authorization: Bearer $BUNNYRABBIT_API_KEY"</span> \
+  -H <span class="s">"Content-Type: application/json"</span> \
+  -H <span class="s">"Idempotency-Key: lead-8f3a2c"</span> \
+  -d <span class="s">'{
+    "nombre": "Ana López",
+    "telefono": "5512345678",
+    "email": "ana@correo.com",
+    "servicio": "Microblading",
+    "utm_campaign": "microblading-diciembre"
+  }'</span></pre></div></div>
+      <div class="panel-ej" id="srv-node" data-titulo="Node.js"><div class="bloque"><div class="rotulo"><span>Node.js 18+ (fetch)</span><button class="copiar">Copiar</button></div><pre><span class="c">// Llamar desde tu servidor (por ejemplo, en la ruta que recibe tu formulario)</span>
+async function mandarProspecto(datos, req) {
+  const r = await fetch(<span class="s">'https://bunnyrabbit.lat/api/v1/leads'</span>, {
+    method: <span class="s">'POST'</span>,
+    headers: {
+      <span class="s">'Authorization'</span>: <span class="s">'Bearer '</span> + process.env.BUNNYRABBIT_API_KEY,
+      <span class="s">'Content-Type'</span>: <span class="s">'application/json'</span>
+    },
+    body: JSON.stringify({
+      nombre: datos.nombre,
+      telefono: datos.telefono,
+      email: datos.email,
+      servicio: datos.servicio,
+      mensaje: datos.mensaje,
+      pagina_url: datos.pagina_url,
+      utm_source: datos.utm_source, utm_medium: datos.utm_medium, utm_campaign: datos.utm_campaign,
+      fbc: req.cookies?._fbc, fbp: req.cookies?._fbp,
+      client_ip: req.ip, client_user_agent: req.get(<span class="s">'user-agent'</span>),
+      event_id: datos.event_id
+    })
+  });
+  const res = await r.json();
+  if (!res.ok) console.error(<span class="s">'BunnyRabbit:'</span>, res.error.codigo, res.error.mensaje);
+  return res;
+}</pre></div></div>
+      <div class="panel-ej" id="srv-php" data-titulo="PHP"><div class="bloque"><div class="rotulo"><span>PHP (cURL)</span><button class="copiar">Copiar</button></div><pre>&lt;?php
+$datos = [
+  <span class="s">'nombre'</span>     =&gt; $_POST[<span class="s">'nombre'</span>] ?? <span class="s">''</span>,
+  <span class="s">'telefono'</span>   =&gt; $_POST[<span class="s">'telefono'</span>] ?? <span class="s">''</span>,
+  <span class="s">'email'</span>      =&gt; $_POST[<span class="s">'email'</span>] ?? <span class="s">''</span>,
+  <span class="s">'servicio'</span>   =&gt; $_POST[<span class="s">'servicio'</span>] ?? <span class="s">''</span>,
+  <span class="s">'mensaje'</span>    =&gt; $_POST[<span class="s">'mensaje'</span>] ?? <span class="s">''</span>,
+  <span class="s">'pagina_url'</span> =&gt; $_SERVER[<span class="s">'HTTP_REFERER'</span>] ?? <span class="s">''</span>,
+  <span class="s">'fbc'</span>        =&gt; $_COOKIE[<span class="s">'_fbc'</span>] ?? <span class="s">''</span>,
+  <span class="s">'fbp'</span>        =&gt; $_COOKIE[<span class="s">'_fbp'</span>] ?? <span class="s">''</span>,
+  <span class="s">'client_ip'</span>  =&gt; $_SERVER[<span class="s">'REMOTE_ADDR'</span>] ?? <span class="s">''</span>,
+  <span class="s">'client_user_agent'</span> =&gt; $_SERVER[<span class="s">'HTTP_USER_AGENT'</span>] ?? <span class="s">''</span>,
+];
+$ch = curl_init(<span class="s">'https://bunnyrabbit.lat/api/v1/leads'</span>);
+curl_setopt_array($ch, [
+  CURLOPT_POST =&gt; true,
+  CURLOPT_RETURNTRANSFER =&gt; true,
+  CURLOPT_TIMEOUT =&gt; 10,
+  CURLOPT_HTTPHEADER =&gt; [
+    <span class="s">'Authorization: Bearer '</span> . getenv(<span class="s">'BUNNYRABBIT_API_KEY'</span>),
+    <span class="s">'Content-Type: application/json'</span>,
+  ],
+  CURLOPT_POSTFIELDS =&gt; json_encode($datos),
+]);
+$respuesta = json_decode(curl_exec($ch), true);
+curl_close($ch);
+if (empty($respuesta[<span class="s">'ok'</span>])) error_log(<span class="s">'BunnyRabbit: '</span> . ($respuesta[<span class="s">'error'</span>][<span class="s">'mensaje'</span>] ?? <span class="s">'sin respuesta'</span>));</pre></div></div>
+      <div class="panel-ej" id="srv-py" data-titulo="Python"><div class="bloque"><div class="rotulo"><span>Python (requests)</span><button class="copiar">Copiar</button></div><pre>import os, requests
+
+r = requests.post(
+    <span class="s">"https://bunnyrabbit.lat/api/v1/leads"</span>,
+    headers={<span class="s">"Authorization"</span>: <span class="s">"Bearer "</span> + os.environ[<span class="s">"BUNNYRABBIT_API_KEY"</span>]},
+    json={
+        <span class="s">"nombre"</span>: <span class="s">"Ana López"</span>,
+        <span class="s">"telefono"</span>: <span class="s">"5512345678"</span>,
+        <span class="s">"servicio"</span>: <span class="s">"Microblading"</span>,
+        <span class="s">"utm_campaign"</span>: <span class="s">"microblading-diciembre"</span>,
+    },
+    timeout=10,
+)
+res = r.json()
+if not res[<span class="s">"ok"</span>]:
+    print(<span class="s">"BunnyRabbit:"</span>, res[<span class="s">"error"</span>][<span class="s">"codigo"</span>], res[<span class="s">"error"</span>][<span class="s">"mensaje"</span>])</pre></div></div>
+    </section>
+
+    <section id="html">
+      <h2>Formulario HTML sin código</h2>
+      <p>Con clave <b>pública</b>. El formulario manda los datos directo a BunnyRabbit y regresa al visitante a tu página de gracias. El dominio de tu sitio y el de la página de gracias deben estar en los dominios permitidos de la clave.</p>
+      <div class="bloque"><div class="rotulo"><span>HTML</span><button class="copiar">Copiar</button></div><pre>&lt;form action=<span class="s">"https://bunnyrabbit.lat/api/v1/leads"</span> method=<span class="s">"POST"</span>&gt;
+  &lt;input type=<span class="s">"hidden"</span> name=<span class="s">"api_key"</span> value=<span class="s">"br_pk_TU_CLAVE_PUBLICA"</span>&gt;
+  &lt;input type=<span class="s">"hidden"</span> name=<span class="s">"redirect_url"</span> value=<span class="s">"https://tusitio.com/gracias"</span>&gt;
+  &lt;input type=<span class="s">"hidden"</span> name=<span class="s">"redirect_error_url"</span> value=<span class="s">"https://tusitio.com/error"</span>&gt;
+
+  &lt;label&gt;Nombre &lt;input name=<span class="s">"nombre"</span> required&gt;&lt;/label&gt;
+  &lt;label&gt;WhatsApp &lt;input name=<span class="s">"telefono"</span> type=<span class="s">"tel"</span> required&gt;&lt;/label&gt;
+  &lt;label&gt;Correo &lt;input name=<span class="s">"email"</span> type=<span class="s">"email"</span>&gt;&lt;/label&gt;
+  &lt;label&gt;Servicio
+    &lt;select name=<span class="s">"servicio"</span>&gt;
+      &lt;option&gt;Microblading&lt;/option&gt;&lt;option&gt;Microshading&lt;/option&gt;&lt;option&gt;Latin Brows&lt;/option&gt;
+    &lt;/select&gt;
+  &lt;/label&gt;
+  &lt;textarea name=<span class="s">"mensaje"</span>&gt;&lt;/textarea&gt;
+
+  <span class="c">&lt;!-- Trampa para bots: déjalo oculto y vacío --&gt;</span>
+  &lt;input name=<span class="s">"_gotcha"</span> tabindex=<span class="s">"-1"</span> autocomplete=<span class="s">"off"</span> style=<span class="s">"position:absolute;left:-9999px"</span>&gt;
+
+  &lt;button type=<span class="s">"submit"</span>&gt;Quiero mi cita&lt;/button&gt;
+&lt;/form&gt;</pre></div>
+      <div class="aviso"><b>Sin <code>redirect_url</code></b> el visitante vería la respuesta JSON de la API. Pon siempre una página de gracias.</div>
+    </section>
+
+    <section id="navegador">
+      <h2>Formulario con JavaScript</h2>
+      <p>Con clave <b>pública</b>. Toma los UTM de la URL y las cookies del Pixel, manda el prospecto sin salir de la página y, si usas el Pixel de Meta, registra el mismo Lead con el mismo <code>event_id</code> para que Meta no lo cuente dos veces.</p>
+      <div class="bloque"><div class="rotulo"><span>HTML + JavaScript</span><button class="copiar">Copiar</button></div><pre>&lt;form id=<span class="s">"form-cita"</span>&gt;
+  &lt;input name=<span class="s">"nombre"</span> placeholder=<span class="s">"Nombre"</span> required&gt;
+  &lt;input name=<span class="s">"telefono"</span> type=<span class="s">"tel"</span> placeholder=<span class="s">"WhatsApp"</span> required&gt;
+  &lt;input name=<span class="s">"email"</span> type=<span class="s">"email"</span> placeholder=<span class="s">"Correo"</span>&gt;
+  &lt;input name=<span class="s">"servicio"</span> value=<span class="s">"Microblading"</span> type=<span class="s">"hidden"</span>&gt;
+  &lt;input name=<span class="s">"_gotcha"</span> tabindex=<span class="s">"-1"</span> autocomplete=<span class="s">"off"</span> style=<span class="s">"position:absolute;left:-9999px"</span>&gt;
+  &lt;button&gt;Quiero mi cita&lt;/button&gt;
+  &lt;p id=<span class="s">"form-estado"</span> role=<span class="s">"status"</span>&gt;&lt;/p&gt;
+&lt;/form&gt;
+
+&lt;script&gt;
+const CLAVE = <span class="s">'br_pk_TU_CLAVE_PUBLICA'</span>;
+const cookie = n =&gt; (document.cookie.match(<span class="s">'(?:^|; )'</span> + n + <span class="s">'=([^;]*)'</span>) || [])[1];
+const url = new URLSearchParams(location.search);
+
+document.getElementById(<span class="s">'form-cita'</span>).addEventListener(<span class="s">'submit'</span>, async (e) =&gt; {
+  e.preventDefault();
+  const f = Object.fromEntries(new FormData(e.target));
+  const eventId = <span class="s">'lead-'</span> + Date.now() + <span class="s">'-'</span> + Math.random().toString(36).slice(2, 8);
+  const estado = document.getElementById(<span class="s">'form-estado'</span>);
+  estado.textContent = <span class="s">'Enviando…'</span>;
+
+  const r = await fetch(<span class="s">'https://bunnyrabbit.lat/api/v1/leads'</span>, {
+    method: <span class="s">'POST'</span>,
+    headers: { <span class="s">'Content-Type'</span>: <span class="s">'application/json'</span>, <span class="s">'Authorization'</span>: <span class="s">'Bearer '</span> + CLAVE },
+    body: JSON.stringify({
+      ...f,
+      pagina_url: location.href,
+      utm_source: url.get(<span class="s">'utm_source'</span>), utm_medium: url.get(<span class="s">'utm_medium'</span>),
+      utm_campaign: url.get(<span class="s">'utm_campaign'</span>), utm_content: url.get(<span class="s">'utm_content'</span>), utm_term: url.get(<span class="s">'utm_term'</span>),
+      fbclid: url.get(<span class="s">'fbclid'</span>), fbc: cookie(<span class="s">'_fbc'</span>), fbp: cookie(<span class="s">'_fbp'</span>),
+      event_id: eventId
+    })
+  }).then(x =&gt; x.json()).catch(() =&gt; null);
+
+  if (r &amp;&amp; r.ok) {
+    <span class="c">// Mismo event_id que el servidor: Meta junta los dos y cuenta un solo Lead</span>
+    if (window.fbq) fbq(<span class="s">'track'</span>, <span class="s">'Lead'</span>, {}, { eventID: eventId });
+    estado.textContent = <span class="s">'¡Listo! Te escribimos por WhatsApp en un momento.'</span>;
+    e.target.reset();
+  } else {
+    estado.textContent = (r &amp;&amp; r.error &amp;&amp; r.error.mensaje) || <span class="s">'No se pudo enviar. Intenta de nuevo.'</span>;
+  }
+});
+&lt;/script&gt;</pre></div>
+    </section>
+
+    <section id="plataformas">
+      <h2>WordPress, Wix, Zapier y Make</h2>
+      <div class="pestanas" role="tablist" data-grupo="plat">
+        <button role="tab" aria-selected="true" data-p="pl-wp">WordPress</button>
+        <button role="tab" aria-selected="false" data-p="pl-wix">Wix</button>
+        <button role="tab" aria-selected="false" data-p="pl-zap">Zapier y Make</button>
+      </div>
+      <div class="panel-ej on" id="pl-wp" data-titulo="WordPress (Contact Form 7)">
+        <p>Con <b>Contact Form 7</b>: este código (en <code>functions.php</code> del tema hijo o en un plugin de fragmentos) manda cada formulario enviado a BunnyRabbit desde el servidor de WordPress, con clave secreta. Pon la clave en <code>wp-config.php</code>: <code>define('BUNNYRABBIT_API_KEY', 'br_sk_…');</code>. Ajusta los nombres de campo (<code>your-name</code>, <code>your-phone</code>…) a los de tu formulario.</p>
+        <div class="bloque"><div class="rotulo"><span>PHP · functions.php</span><button class="copiar">Copiar</button></div><pre>add_action(<span class="s">'wpcf7_mail_sent'</span>, function ($form) {
+  $envio = WPCF7_Submission::get_instance();
+  if (!$envio) return;
+  $d = $envio-&gt;get_posted_data();
+  wp_remote_post(<span class="s">'https://bunnyrabbit.lat/api/v1/leads'</span>, [
+    <span class="s">'timeout'</span> =&gt; 10,
+    <span class="s">'headers'</span> =&gt; [
+      <span class="s">'Authorization'</span> =&gt; <span class="s">'Bearer '</span> . BUNNYRABBIT_API_KEY,
+      <span class="s">'Content-Type'</span>  =&gt; <span class="s">'application/json'</span>,
+    ],
+    <span class="s">'body'</span> =&gt; wp_json_encode([
+      <span class="s">'nombre'</span>     =&gt; $d[<span class="s">'your-name'</span>] ?? <span class="s">''</span>,
+      <span class="s">'telefono'</span>   =&gt; $d[<span class="s">'your-phone'</span>] ?? <span class="s">''</span>,
+      <span class="s">'email'</span>      =&gt; $d[<span class="s">'your-email'</span>] ?? <span class="s">''</span>,
+      <span class="s">'mensaje'</span>    =&gt; $d[<span class="s">'your-message'</span>] ?? <span class="s">''</span>,
+      <span class="s">'pagina_url'</span> =&gt; $envio-&gt;get_meta(<span class="s">'url'</span>),
+      <span class="s">'client_ip'</span>  =&gt; $envio-&gt;get_meta(<span class="s">'remote_ip'</span>),
+      <span class="s">'client_user_agent'</span> =&gt; $envio-&gt;get_meta(<span class="s">'user_agent'</span>),
+      <span class="s">'fbc'</span> =&gt; $_COOKIE[<span class="s">'_fbc'</span>] ?? <span class="s">''</span>, <span class="s">'fbp'</span> =&gt; $_COOKIE[<span class="s">'_fbp'</span>] ?? <span class="s">''</span>,
+    ]),
+  ]);
+});</pre></div>
+        <p>¿Otro plugin de formularios? Si tiene una acción de <b>webhook</b>, apúntala a <code>https://bunnyrabbit.lat/api/v1/leads</code>, nombra los campos como en <a href="#campos">Campos</a> y usa el encabezado <code>Authorization</code> (o <code>?api_key=</code> si no deja poner encabezados).</p>
+      </div>
+      <div class="panel-ej" id="pl-wix" data-titulo="Wix (Velo)">
+        <p>En Wix con <b>Velo</b> (modo desarrollador): guarda la clave secreta en el <i>Administrador de secretos</i> con el nombre <code>BUNNYRABBIT_API_KEY</code> y crea este archivo de backend. Desde la página, llama a <code>mandarProspecto(datos)</code> al enviar tu formulario.</p>
+        <div class="bloque"><div class="rotulo"><span>backend/bunnyrabbit.web.js</span><button class="copiar">Copiar</button></div><pre>import { Permissions, webMethod } from <span class="s">'wix-web-module'</span>;
+import { getSecret } from <span class="s">'wix-secrets-backend'</span>;
+import { fetch } from <span class="s">'wix-fetch'</span>;
+
+export const mandarProspecto = webMethod(Permissions.Anyone, async (datos) =&gt; {
+  const clave = await getSecret(<span class="s">'BUNNYRABBIT_API_KEY'</span>);
+  const r = await fetch(<span class="s">'https://bunnyrabbit.lat/api/v1/leads'</span>, {
+    method: <span class="s">'post'</span>,
+    headers: { <span class="s">'Authorization'</span>: <span class="s">'Bearer '</span> + clave, <span class="s">'Content-Type'</span>: <span class="s">'application/json'</span> },
+    body: JSON.stringify({
+      nombre: datos.nombre, telefono: datos.telefono, email: datos.email,
+      servicio: datos.servicio, mensaje: datos.mensaje, pagina_url: datos.pagina_url
+    })
+  });
+  return r.json();
+});</pre></div>
+      </div>
+      <div class="panel-ej" id="pl-zap" data-titulo="Zapier y Make">
+        <p>Sirve para mandar prospectos de <b>formularios de Facebook/Instagram (Lead Ads), Google Forms, Typeform, Calendly</b> o cualquier app que Zapier o Make conecten.</p>
+        <div class="tabla"><table>
+          <tr><th style="width:26%">Paso</th><th>Zapier: <i>Webhooks by Zapier → POST</i> · Make: <i>HTTP → Make a request</i></th></tr>
+          <tr><td>URL</td><td><code>https://bunnyrabbit.lat/api/v1/leads</code></td></tr>
+          <tr><td>Tipo de datos</td><td>JSON (Zapier: <i>Payload Type: json</i>; Make: <i>Body type: Raw, JSON</i>)</td></tr>
+          <tr><td>Encabezados</td><td><code>Authorization</code> = <code>Bearer br_sk_TU_CLAVE</code></td></tr>
+          <tr><td>Datos</td><td><code>nombre</code>, <code>telefono</code> y los demás <a href="#campos">campos</a>, mapeados desde el paso anterior. Para Lead Ads, manda <code>utm_source</code> = <code>facebook</code> y el nombre de la campaña en <code>utm_campaign</code>.</td></tr>
+        </table></div>
+      </div>
+    </section>
+
+    <section id="meta">
+      <h2>Meta: Pixel y CAPI</h2>
+      <p>Si el administrador activa <i>“Mandar el evento Lead a Meta”</i> en la clave, BunnyRabbit manda el <b>Lead</b> por la API de Conversiones con los datos de la persona cifrados (teléfono, nombre, correo), las cookies del Pixel (<code>fbc</code>, <code>fbp</code>), la IP y el navegador del visitante y la página. Mientras más de estos datos mandes, mejor relaciona Meta el prospecto con el anuncio que lo trajo.</p>
+      <div class="aviso"><b>Si tu sitio también tiene el Pixel</b>, manda el mismo <code>event_id</code> a la API y al Pixel (<code>fbq('track', 'Lead', {}, { eventID })</code>). Meta junta los dos y cuenta un solo Lead. Si no mandas <code>event_id</code>, BunnyRabbit genera uno, pero entonces no se puede juntar con el del Pixel.</div>
+      <p><code>fbc</code> sale de la cookie <code>_fbc</code>; si no existe pero la URL trae <code>?fbclid=</code>, manda <code>fbclid</code> y BunnyRabbit arma el <code>fbc</code>.</p>
+    </section>
+
+    <section id="repetidos">
+      <h2>Repetidos y reintentos</h2>
+      <ul>
+        <li>Si el mismo teléfono llega dos veces con la misma clave en <b>10 minutos</b> (doble clic, recarga), el segundo se responde como <code>duplicado</code> y no se registra otra vez.</li>
+        <li>Si mandas <code>event_id</code> o el encabezado <code>Idempotency-Key</code>, puedes reintentar con seguridad durante <b>24 horas</b>: si el primero sí llegó, la API responde <code>duplicado</code> con el mismo <code>contacto_id</code>.</li>
+        <li>Si el teléfono ya era contacto (aunque haya sido hace meses), no se duplica: se actualiza y se agrega una nota.</li>
+      </ul>
+      <p>Reintenta solo ante <code>429</code>, <code>500</code> o falta de respuesta (máximo 3 veces, esperando cada vez más). Ante <code>401</code>, <code>403</code> o <code>422</code> no reintentes: corrige primero.</p>
+    </section>
+
+    <section id="limites">
+      <h2>Límites y seguridad</h2>
+      <div class="tabla"><table>
+        <tr><th style="width:40%">Límite</th><th>Valor</th></tr>
+        <tr><td>Por clave secreta</td><td>120 prospectos por minuto</td></tr>
+        <tr><td>Por clave pública</td><td>30 prospectos por minuto</td></tr>
+        <tr><td>Por IP (antes de revisar la clave)</td><td>60 peticiones por minuto</td></tr>
+        <tr><td>Tamaño de un prospecto</td><td>20 KB</td></tr>
+      </table></div>
+      <ul>
+        <li>Usa siempre <code>https://</code>.</li>
+        <li>Nunca pongas una clave <b>secreta</b> en el código de una página, una app móvil o un repositorio público. Para el navegador existe la clave pública.</li>
+        <li>Pon el campo trampa <code>_gotcha</code> en formularios públicos.</li>
+        <li>Si sospechas que una clave se filtró, pide que la revoquen: se crea otra en segundos.</li>
+        <li>Los textos se guardan sin <code>&lt;</code> ni <code>&gt;</code> y recortados a su largo máximo.</li>
+      </ul>
+    </section>
+
+    <section id="telefonos">
+      <h2>Formatos de teléfono</h2>
+      <p>Se guarda en el formato de WhatsApp. Estos se aceptan y quedan igual:</p>
+      <div class="tabla"><table>
+        <tr><th>Lo que mandas</th><th>Se guarda como</th></tr>
+        <tr><td><code>5512345678</code> · <code>55 1234 5678</code> · <code>(55) 1234-5678</code></td><td><code>5215512345678</code></td></tr>
+        <tr><td><code>+52 55 1234 5678</code> · <code>525512345678</code> · <code>+521 55 1234 5678</code></td><td><code>5215512345678</code></td></tr>
+        <tr><td>Otro país con lada, p. ej. <code>+1 (415) 555-0134</code></td><td><code>14155550134</code></td></tr>
+      </table></div>
+      <p>Un número con menos de 10 dígitos responde <code>422</code> con <code>campo: "telefono"</code>.</p>
+    </section>
+
+    <section id="versiones">
+      <h2>Versiones</h2>
+      <p>La API está en la versión <b>v1</b> (diciembre 2026). Los cambios que no rompen nada (campos nuevos opcionales) se agregan a v1; un cambio que rompa la integración saldría como <code>/api/v2</code>, avisando con tiempo.</p>
+      <footer>BunnyRabbit · API de prospectos v1 · ¿Dudas con la integración? Escríbele al administrador de BunnyRabbit de tu negocio.</footer>
+    </section>
+  </main>
+</div>
+<button class="tema" id="tema" aria-label="Cambiar tema claro u oscuro">◐ Tema</button>
+<script>
+  // Pestañas de ejemplos
+  document.querySelectorAll('.pestanas').forEach(function (g) {
+    g.addEventListener('click', function (e) {
+      var b = e.target.closest('button[data-p]'); if (!b) return;
+      g.querySelectorAll('button').forEach(function (x) { x.setAttribute('aria-selected', x === b ? 'true' : 'false'); var p = document.getElementById(x.dataset.p); if (p) p.classList.toggle('on', x === b); });
+    });
+  });
+  // Copiar código
+  document.querySelectorAll('.copiar').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var pre = btn.closest('.bloque').querySelector('pre'), t = pre.innerText;
+      var listo = function () { var o = btn.textContent; btn.textContent = '✓ Copiado'; setTimeout(function () { btn.textContent = o; }, 1400); };
+      if (navigator.clipboard) navigator.clipboard.writeText(t).then(listo).catch(function () {});
+    });
+  });
+  // Tema claro/oscuro (se recuerda en este navegador)
+  (function () {
+    var raiz = document.documentElement, k = 'br-docs-tema';
+    try { var t = localStorage.getItem(k); if (t) raiz.setAttribute('data-theme', t); } catch (e) {}
+    document.getElementById('tema').addEventListener('click', function () {
+      var oscuro = raiz.getAttribute('data-theme') ? raiz.getAttribute('data-theme') === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+      var nuevo = oscuro ? 'light' : 'dark'; raiz.setAttribute('data-theme', nuevo);
+      try { localStorage.setItem(k, nuevo); } catch (e) {}
+    });
+  })();
+  // En móvil, cerrar el índice al elegir una sección
+  document.querySelectorAll('#indice .lista a').forEach(function (a) { a.addEventListener('click', function () { document.getElementById('indice').classList.remove('abierto'); }); });
+</script>
+</body>
+</html>

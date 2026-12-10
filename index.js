@@ -266,7 +266,14 @@ db.serialize(() => {
     ['compro', 'INTEGER DEFAULT 0'],     // 1 = aparece como COMPRÓ en el CPL (hoja)
     ['fecha_compra', 'DATETIME'],        // fecha de compra (del CPL) para remarketing por bloques
     ['servicio_compra', 'TEXT'],         // servicio comprado (del CPL)
-    ['monto_compra', 'REAL']             // monto de la compra (del CPL)
+    ['monto_compra', 'REAL'],            // monto de la compra (del CPL)
+    // Prospectos que llegan por la API web (/api/v1/leads). Los UTM son del PRIMER contacto web.
+    ['email', 'TEXT'],
+    ['utm_source', 'TEXT'], ['utm_medium', 'TEXT'], ['utm_campaign', 'TEXT'], ['utm_content', 'TEXT'], ['utm_term', 'TEXT'],
+    ['pagina_url', 'TEXT'],              // pagina donde se lleno el formulario
+    ['servicio_interes', 'TEXT'],        // servicio que pidio en el formulario
+    ['web_datos', 'TEXT'],               // JSON: fbc, fbp, gclid y campos extra del formulario
+    ['ultimo_web_at', 'DATETIME']        // ultima vez que llego por la web
   ]);
   // ruta = posicion del contacto en el arbol del workflow (soporta ramas anidadas)
   ensureColumns('workflow_inscripciones', [
@@ -5094,4 +5101,324 @@ app.post('/api/workflows/:id/simular', auth, requireRole('admin', 'supervisor'),
 // HOST permite que staging escuche solo en local (HOST=127.0.0.1) y no quede expuesto a internet.
 // Sin HOST definido se comporta como siempre (0.0.0.0), para no cambiar produccion.
 const HOST = process.env.HOST || '0.0.0.0';
+// ==================== API WEB v1: prospectos desde sitios web ====================
+// Una web (landing, formulario de Wix/WordPress, Zapier/Make o el backend de un sitio)
+// manda prospectos con una clave de API. El prospecto entra como contacto de la
+// sucursal de la clave (etapa Nuevo, origen 'web') con su etiqueta, aparece en el chat
+// de recepción como aviso de sistema (sin abrir la ventana de 24h de WhatsApp), dispara
+// los workflows "Llega un prospecto de la web" y, si la clave lo tiene activado, manda
+// el evento Lead a Meta (CAPI) con los datos de la web para atribuir la campaña.
+// Claves: 'secreta' (br_sk_…, servidor a servidor) y 'publica' (br_pk_…, formularios en
+// el navegador; solo desde los dominios permitidos). En la base solo queda el SHA-256
+// de la clave: se muestra completa una sola vez, al crearla.
+// Documentacion para quien integra: public/api-docs.html (/api-docs.html).
+db.run(`CREATE TABLE IF NOT EXISTS api_claves (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, nombre TEXT, tipo TEXT, prefijo TEXT, hash TEXT UNIQUE,
+  numero_id TEXT, sucursal TEXT, dominios TEXT DEFAULT '[]', etiqueta TEXT DEFAULT 'Web', enviar_capi INTEGER DEFAULT 0,
+  activo INTEGER DEFAULT 1, creado_por INTEGER, creado_por_nombre TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  ultimo_uso DATETIME, usos INTEGER DEFAULT 0, revocada_at DATETIME)`);
+db.run(`CREATE TABLE IF NOT EXISTS api_leads_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, clave_id INTEGER, fecha DATETIME DEFAULT CURRENT_TIMESTAMP, ip TEXT, origen_web TEXT,
+  resultado TEXT, codigo INTEGER, contacto_id INTEGER, telefono TEXT, nombre TEXT, idem TEXT, payload TEXT, error TEXT)`);
+db.run('CREATE INDEX IF NOT EXISTS idx_api_log_clave ON api_leads_log(clave_id, fecha)');
+
+const API_ETIQUETA_DEF = 'Web';
+const _apiHash = k => require('crypto').createHash('sha256').update(String(k)).digest('hex');
+const _apiGet = (sql, p) => new Promise(r => db.get(sql, p || [], (e, x) => r(e ? null : x)));
+const _apiRun = (sql, p) => new Promise((ok, mal) => db.run(sql, p || [], function (e) { e ? mal(e) : ok(this); }));
+
+// Limites por minuto (memoria): por IP antes de validar la clave, y por clave.
+const _apiVentanas = new Map();
+function _apiDentroLimite(k, max) {
+  const ahora = Date.now(); let v = _apiVentanas.get(k);
+  if (!v || ahora - v.desde > 60000) { v = { n: 0, desde: ahora }; _apiVentanas.set(k, v); }
+  v.n++; return v.n <= max;
+}
+setInterval(() => { const a = Date.now(); for (const [k, v] of _apiVentanas) if (a - v.desde > 120000) _apiVentanas.delete(k); }, 5 * 60 * 1000);
+
+function _apiError(res, status, codigo, mensaje, extra) {
+  return res.status(status).json({ ok: false, error: { codigo, mensaje, ...(extra || {}) } });
+}
+// Telefono -> formato de WhatsApp que usa la app ('521' + 10 digitos en Mexico) y llave de cruce (ultimos 10)
+function _apiTelefono(raw) {
+  let d = String(raw || '').replace(/\D/g, '');
+  if (d.startsWith('00')) d = d.slice(2);
+  if (d.length === 10) return { tel: '521' + d, k: d };
+  if (d.length === 12 && d.startsWith('52')) return { tel: '521' + d.slice(2), k: d.slice(2) };
+  if (d.length === 13 && d.startsWith('521')) return { tel: d, k: d.slice(3) };
+  if (d.length >= 11 && d.length <= 15 && !d.startsWith('52')) return { tel: d, k: d.slice(-10) };   // otro pais, con lada
+  return null;
+}
+function _apiHost(url) { try { return new URL(url).hostname.toLowerCase(); } catch (e) { return null; } }
+function _apiDominioPermitido(url, dominios) {
+  const host = _apiHost(url); if (!host) return false;
+  return (dominios || []).some(d => { d = String(d).toLowerCase().trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/^\*\./, ''); return d && (host === d || host.endsWith('.' + d)); });
+}
+// Texto limpio: sin < > ni caracteres de control, recortado
+function _apiTxt(v, max) {
+  if (v === undefined || v === null) return null;
+  const s = String(v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F<>]/g, '').trim();
+  return s ? s.slice(0, max) : null;
+}
+const _apiPrim = (b, ...nombres) => { for (const n of nombres) if (b[n] !== undefined && b[n] !== null && String(b[n]).trim() !== '') return b[n]; return undefined; };
+
+// Autenticacion por clave de API (no por sesion de usuario)
+async function apiClave(req, res, next) {
+  const ip = ipDe(req);
+  if (!_apiDentroLimite('ip:' + ip, 60)) return res.set('Retry-After', '60') && _apiError(res, 429, 'demasiadas_peticiones', 'Demasiadas peticiones desde esta IP. Espera un minuto.');
+  const h = String(req.headers.authorization || '');
+  const clave = (h.toLowerCase().startsWith('bearer ') ? h.slice(7) : '') || req.headers['x-api-key'] || (req.body && req.body.api_key) || req.query.api_key || '';
+  if (!clave) return _apiError(res, 401, 'falta_clave', 'Falta la clave de API: mándala en el encabezado Authorization: Bearer <clave> (o X-API-Key).');
+  if (!/^br_(sk|pk)_[a-f0-9]{32,64}$/.test(String(clave).trim())) return _apiError(res, 401, 'clave_invalida', 'La clave de API no es válida.');
+  const k = await _apiGet('SELECT * FROM api_claves WHERE hash=?', [_apiHash(String(clave).trim())]);
+  if (!k || !k.activo || k.revocada_at) return _apiError(res, 401, 'clave_invalida', 'La clave de API no es válida o fue revocada.');
+  let dominios = []; try { dominios = JSON.parse(k.dominios || '[]'); } catch (e) {}
+  k.dominios_lista = dominios;
+  const origen = req.headers.origin || req.headers.referer || '';
+  if (k.tipo === 'publica') {
+    if (!origen || !_apiDominioPermitido(origen, dominios)) return _apiError(res, 403, 'origen_no_permitido', 'Esta clave pública solo funciona desde los dominios permitidos' + (dominios.length ? ' (' + dominios.join(', ') + ').' : '. La clave no tiene dominios configurados.'));
+  } else if (req.headers.origin) {
+    // Una clave secreta en el navegador queda expuesta a cualquiera que vea el código de la página
+    return _apiError(res, 403, 'clave_secreta_en_navegador', 'Las claves secretas (br_sk_) solo se usan desde un servidor. Para un formulario en el navegador usa una clave pública (br_pk_).');
+  }
+  if (!_apiDentroLimite('k:' + k.id, k.tipo === 'publica' ? 30 : 120)) return res.set('Retry-After', '60') && _apiError(res, 429, 'demasiadas_peticiones', 'Se alcanzó el límite por minuto de esta clave. Espera un minuto.');
+  req.apiClave = k; req.apiIp = ip; req.apiOrigen = origen || null;
+  next();
+}
+
+function _apiLog(req, d) {
+  const b = Object.assign({}, req.body || {}); delete b.api_key;
+  db.run('INSERT INTO api_leads_log (clave_id, ip, origen_web, resultado, codigo, contacto_id, telefono, nombre, idem, payload, error) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+    [req.apiClave ? req.apiClave.id : null, req.apiIp || ipDe(req), req.apiOrigen || null, d.resultado, d.codigo, d.contacto_id || null, d.telefono || null, d.nombre || null,
+      d.idem || null, JSON.stringify(b).slice(0, 4000), d.error || null]);
+  if (req.apiClave && d.resultado !== 'prueba') db.run('UPDATE api_claves SET ultimo_uso=CURRENT_TIMESTAMP, usos=COALESCE(usos,0)+1 WHERE id=?', [req.apiClave.id]);
+}
+
+// Lead a Meta (CAPI) con los datos de la web: correo, fbc/fbp, IP/navegador del visitante y pagina.
+// Usa la config del numero de la clave; respeta capi_test_code. event_id = el de la web (para
+// que Meta lo deduplique con el Pixel) o uno nuevo.
+async function capiLeadWeb(k, c, extra) {
+  const cfg = await _apiGet('SELECT pixel_id, capi_token, capi_version, capi_test_code FROM numeros WHERE phone_number_id=? AND capi_activo=1 AND pixel_id IS NOT NULL', [k.numero_id]);
+  if (!cfg || !cfg.capi_token) return { ok: false, motivo: 'no_configurado' };
+  const partes = String(c.nombre || '').trim().split(/\s+/);
+  const ud = { ph: [hashData(String(c.telefono))] };
+  if (partes[0]) ud.fn = [hashData(partes[0])];
+  if (partes[1]) ud.ln = [hashData(partes[partes.length - 1])];
+  if (c.email) ud.em = [hashData(c.email)];
+  if (extra.fbc) ud.fbc = extra.fbc;
+  if (extra.fbp) ud.fbp = extra.fbp;
+  if (extra.ip) ud.client_ip_address = extra.ip;
+  if (extra.ua) ud.client_user_agent = extra.ua;
+  ud.external_id = [hashData(String(c.telefono))];
+  const eventId = extra.event_id || ('web_' + require('crypto').randomBytes(6).toString('hex'));
+  const ev = { event_name: 'Lead', event_time: Math.floor(Date.now() / 1000), event_id: eventId, action_source: 'website', user_data: ud };
+  if (extra.pagina_url) ev.event_source_url = extra.pagina_url;
+  const custom = {}; if (extra.servicio) custom.content_name = extra.servicio; if (extra.utm_campaign) custom.campaign = extra.utm_campaign;
+  if (Object.keys(custom).length) ev.custom_data = custom;
+  const payload = { data: [ev] }; if (cfg.capi_test_code) payload.test_event_code = cfg.capi_test_code;
+  try {
+    const r = await axios.post(`https://graph.facebook.com/${cfg.capi_version || 'v21.0'}/${cfg.pixel_id}/events?access_token=${cfg.capi_token}`, payload);
+    db.run('INSERT INTO facebook_capi_logs (contacto_nombre, contacto_telefono, evento_tipo, etapa, event_id, status_code, respuesta, numero_id) VALUES (?,?,?,?,?,?,?,?)',
+      [c.nombre, c.telefono, 'Lead', 'Web (API)', eventId, 200, JSON.stringify(r.data), k.numero_id]);
+    return { ok: true, event_id: eventId };
+  } catch (e) {
+    const msg = (e.response && e.response.data && e.response.data.error && e.response.data.error.message) || e.message;
+    db.run('INSERT INTO facebook_capi_logs (contacto_nombre, contacto_telefono, evento_tipo, etapa, event_id, status_code, respuesta, numero_id) VALUES (?,?,?,?,?,?,?,?)',
+      [c.nombre, c.telefono, 'error', 'Web (API)', null, (e.response && e.response.status) || 0, msg, k.numero_id]);
+    return { ok: false, motivo: msg };
+  }
+}
+
+// Comprobar la clave (para que quien integra verifique que todo esta bien)
+app.get('/api/v1/ping', apiClave, (req, res) => {
+  const k = req.apiClave;
+  res.json({ ok: true, mensaje: 'Clave válida', clave: { nombre: k.nombre, tipo: k.tipo, sucursal: k.sucursal, envia_a_meta: !!k.enviar_capi } });
+});
+
+// Recibir un prospecto. JSON o formulario HTML (application/x-www-form-urlencoded).
+app.post('/api/v1/leads', express.urlencoded({ extended: false, limit: '50kb' }), apiClave, async (req, res) => {
+  const k = req.apiClave, b = req.body || {};
+  const esFormulario = !!req.is('application/x-www-form-urlencoded');
+  const prueba = [b.prueba, req.query.prueba, req.headers['x-prueba']].some(v => v === true || v === 'true' || v === '1' || v === 1);
+  // Formularios HTML: a donde regresar al visitante (solo a un dominio permitido de la clave)
+  const redir = u => (esFormulario && u && _apiDominioPermitido(u, k.dominios_lista)) ? u : null;
+  const fallar = (status, codigo, mensaje, extra) => {
+    _apiLog(req, { resultado: 'error', codigo: status, error: codigo + ': ' + mensaje, telefono: _apiTxt(_apiPrim(b, 'telefono', 'phone'), 30), nombre: _apiTxt(_apiPrim(b, 'nombre', 'name'), 120) });
+    const r = redir(b.redirect_error_url); if (r) return res.redirect(303, r);
+    return _apiError(res, status, codigo, mensaje, extra);
+  };
+  try {
+    if (JSON.stringify(b).length > 20000) return fallar(413, 'demasiado_grande', 'El prospecto trae demasiada información (máximo 20 KB).');
+    // Trampa para bots: un campo oculto que una persona nunca llena. Se responde "ok" sin guardar.
+    if (_apiTxt(_apiPrim(b, '_gotcha', '_trampa'), 200)) {
+      _apiLog(req, { resultado: 'spam', codigo: 200, error: 'campo trampa lleno' });
+      const r = redir(b.redirect_url); if (r) return res.redirect(303, r);
+      return res.status(201).json({ ok: true, resultado: 'recibido' });
+    }
+    // ---- validar ----
+    const errores = [];
+    const nombre = _apiTxt(_apiPrim(b, 'nombre', 'name', 'full_name', 'nombre_completo'), 120);
+    const telRaw = _apiPrim(b, 'telefono', 'phone', 'tel', 'celular', 'whatsapp');
+    const tel = _apiTelefono(telRaw);
+    const email = _apiTxt(_apiPrim(b, 'email', 'correo'), 150);
+    if (!nombre || nombre.length < 2) errores.push({ campo: 'nombre', mensaje: 'Obligatorio (2 a 120 caracteres).' });
+    if (!telRaw) errores.push({ campo: 'telefono', mensaje: 'Obligatorio.' });
+    else if (!tel) errores.push({ campo: 'telefono', mensaje: 'No es un teléfono válido. Usa 10 dígitos (México) o el número con lada internacional.' });
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) errores.push({ campo: 'email', mensaje: 'No es un correo válido.' });
+    let etiquetasPedidas = _apiPrim(b, 'etiquetas', 'tags');
+    if (typeof etiquetasPedidas === 'string') etiquetasPedidas = etiquetasPedidas.split(',');
+    etiquetasPedidas = Array.isArray(etiquetasPedidas) ? etiquetasPedidas.map(x => _apiTxt(x, 40)).filter(Boolean).slice(0, 10) : [];
+    let campos = b.campos && typeof b.campos === 'object' && !Array.isArray(b.campos) ? b.campos : {};
+    campos = Object.fromEntries(Object.entries(campos).slice(0, 20).map(([kk, v]) => [_apiTxt(kk, 40), _apiTxt(typeof v === 'object' ? JSON.stringify(v) : v, 500)]).filter(x => x[0] && x[1]));
+    if (errores.length) return fallar(422, 'datos_invalidos', 'Revisa los campos marcados.', { campos: errores });
+    const d = {
+      nombre, email, telefono: tel.tel,
+      mensaje: _apiTxt(_apiPrim(b, 'mensaje', 'message', 'comentarios', 'comments'), 2000),
+      servicio: _apiTxt(_apiPrim(b, 'servicio', 'service', 'interes'), 120),
+      utm_source: _apiTxt(b.utm_source, 200), utm_medium: _apiTxt(b.utm_medium, 200), utm_campaign: _apiTxt(b.utm_campaign, 200),
+      utm_content: _apiTxt(b.utm_content, 200), utm_term: _apiTxt(b.utm_term, 200),
+      pagina_url: _apiTxt(_apiPrim(b, 'pagina_url', 'page_url', 'url'), 500) || (k.tipo === 'publica' ? _apiTxt(req.headers.referer, 500) : null),
+      fbc: _apiTxt(b.fbc, 300), fbp: _apiTxt(b.fbp, 300), gclid: _apiTxt(b.gclid, 300), fbclid: _apiTxt(b.fbclid, 300),
+      event_id: _apiTxt(b.event_id, 100)
+    };
+    // Meta acepta fbc armado desde el fbclid de la URL
+    if (!d.fbc && d.fbclid) d.fbc = 'fb.1.' + Date.now() + '.' + d.fbclid;
+    // IP y navegador del visitante: en clave publica son los de la peticion; en secreta los manda el servidor
+    const visitante = k.tipo === 'publica'
+      ? { ip: req.apiIp, ua: _apiTxt(req.headers['user-agent'], 400) }
+      : { ip: _apiTxt(_apiPrim(b, 'client_ip', 'ip'), 64), ua: _apiTxt(_apiPrim(b, 'client_user_agent', 'user_agent'), 400) };
+    const idem = _apiTxt(req.headers['idempotency-key'], 100) || d.event_id;
+
+    // ---- repetidos: misma Idempotency-Key/event_id en 24 h, o mismo telefono en 10 min ----
+    const previo = idem
+      ? await _apiGet("SELECT contacto_id FROM api_leads_log WHERE clave_id=? AND idem=? AND resultado IN ('creado','actualizado') AND fecha>=datetime('now','-1 day') ORDER BY id DESC LIMIT 1", [k.id, idem])
+      : null;
+    const reciente = previo || await _apiGet("SELECT contacto_id FROM api_leads_log WHERE clave_id=? AND substr(telefono,-10)=? AND resultado IN ('creado','actualizado') AND fecha>=datetime('now','-10 minutes') ORDER BY id DESC LIMIT 1", [k.id, tel.k]);
+    const existente = await _apiGet('SELECT id, telefono, nombre, email, etapa, numero_id, sucursal, notas FROM contactos WHERE substr(telefono,-10)=? ORDER BY id LIMIT 1', [tel.k]);
+    const etiquetas = [k.etiqueta || API_ETIQUETA_DEF];
+    for (const nom of etiquetasPedidas) { const e = await _apiGet('SELECT nombre FROM etiquetas WHERE nombre=? COLLATE NOCASE', [nom]); if (e && !etiquetas.includes(e.nombre)) etiquetas.push(e.nombre); }
+
+    if (prueba) {
+      _apiLog(req, { resultado: 'prueba', codigo: 200, telefono: d.telefono, nombre, idem });
+      return res.json({ ok: true, prueba: true, mensaje: 'Modo prueba: los datos son válidos y NO se guardó nada.',
+        resultado: reciente ? 'duplicado' : (existente ? 'actualizaria' : 'crearia'), sucursal: existente ? (existente.sucursal || k.sucursal) : k.sucursal,
+        datos: { nombre, telefono: d.telefono, email, servicio: d.servicio, mensaje: d.mensaje, utm_campaign: d.utm_campaign, pagina_url: d.pagina_url },
+        etiquetas, enviaria_a_meta: !!k.enviar_capi });
+    }
+    if (reciente) {
+      _apiLog(req, { resultado: 'duplicado', codigo: 200, contacto_id: reciente.contacto_id, telefono: d.telefono, nombre, idem });
+      const r = redir(b.redirect_url); if (r) return res.redirect(303, r);
+      return res.status(200).json({ ok: true, resultado: 'duplicado', contacto_id: reciente.contacto_id, mensaje: 'Este prospecto ya se había recibido hace unos minutos; no se volvió a registrar.' });
+    }
+
+    // ---- guardar ----
+    const ahoraTxt = ahoraMX().slice(0, 16);
+    const nota = `🌐 Web ${ahoraTxt}` + (d.servicio ? ` · ${d.servicio}` : '') + (d.mensaje ? ` · "${d.mensaje}"` : '') + (d.utm_campaign ? ` · campaña ${d.utm_campaign}` : '') + (d.pagina_url ? ` · ${d.pagina_url}` : '');
+    const webDatos = JSON.stringify(Object.fromEntries(Object.entries({ fbc: d.fbc, fbp: d.fbp, gclid: d.gclid, campos: Object.keys(campos).length ? campos : null }).filter(x => x[1])));
+    let contactoId, resultado, numeroDestino;
+    if (existente) {
+      contactoId = existente.id; resultado = 'actualizado'; numeroDestino = existente.numero_id || k.numero_id;
+      await _apiRun(`UPDATE contactos SET
+          nombre = CASE WHEN nombre IS NULL OR TRIM(nombre)='' OR nombre GLOB '[0-9+]*' THEN ? ELSE nombre END,
+          email = COALESCE(NULLIF(email,''), ?), notas = CASE WHEN notas IS NULL OR notas='' THEN ? ELSE notas || char(10) || ? END,
+          utm_source = COALESCE(utm_source, ?), utm_medium = COALESCE(utm_medium, ?), utm_campaign = COALESCE(utm_campaign, ?),
+          utm_content = COALESCE(utm_content, ?), utm_term = COALESCE(utm_term, ?), pagina_url = COALESCE(pagina_url, ?),
+          servicio_interes = COALESCE(?, servicio_interes), web_datos = ?, ultimo_web_at = CURRENT_TIMESTAMP, archivado = 0,
+          numero_id = COALESCE(numero_id, ?), sucursal = COALESCE(sucursal, ?),
+          etapa_desde = CASE WHEN etapa = 'Perdido' THEN CURRENT_TIMESTAMP ELSE etapa_desde END,
+          etapa = CASE WHEN etapa = 'Perdido' THEN 'Nuevo' ELSE etapa END
+        WHERE id = ?`,
+        [nombre, email, nota, nota, d.utm_source, d.utm_medium, d.utm_campaign, d.utm_content, d.utm_term, d.pagina_url, d.servicio, webDatos, k.numero_id, k.sucursal, contactoId]);
+    } else {
+      resultado = 'creado'; numeroDestino = k.numero_id;
+      const r = await _apiRun(`INSERT OR IGNORE INTO contactos (telefono, nombre, notas, etapa, prioridad, sucursal, numero_id, origen, etapa_desde, email,
+          utm_source, utm_medium, utm_campaign, utm_content, utm_term, pagina_url, servicio_interes, web_datos, ultimo_web_at)
+        VALUES (?,?,?, 'Nuevo', 'Alta', ?, ?, 'web', CURRENT_TIMESTAMP, ?, ?,?,?,?,?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+        [d.telefono, nombre, nota, k.sucursal, k.numero_id, email, d.utm_source, d.utm_medium, d.utm_campaign, d.utm_content, d.utm_term, d.pagina_url, d.servicio, webDatos]);
+      const c = await _apiGet('SELECT id FROM contactos WHERE telefono=?', [d.telefono]);
+      contactoId = c && c.id;
+      if (!r.changes) resultado = 'actualizado';   // llego otro igual al mismo tiempo
+    }
+    // Aviso en el chat de recepcion (direccion 'sistema': NO cuenta como mensaje del cliente ni abre la ventana de 24 h)
+    const aviso = '🌐 Prospecto desde la web' + (k.nombre ? ` (${k.nombre})` : '') + `\n${nombre}` + (email ? ` · ${email}` : '') +
+      (d.servicio ? `\nInteresada en: ${d.servicio}` : '') + (d.mensaje ? `\nMensaje: ${d.mensaje}` : '') +
+      (d.utm_campaign || d.utm_source ? `\nCampaña: ${[d.utm_source, d.utm_medium, d.utm_campaign].filter(Boolean).join(' / ')}` : '') +
+      (d.pagina_url ? `\nPágina: ${d.pagina_url}` : '') + '\nEscríbele con una plantilla: aún no ha escrito por WhatsApp.';
+    await _apiRun("INSERT INTO mensajes (numero_id, contacto, mensaje, direccion, timestamp, leido, origen, tipo) VALUES (?,?,?, 'sistema', CURRENT_TIMESTAMP, 0, 'web', 'aviso')",
+      [numeroDestino, existente ? existente.telefono : d.telefono, aviso]);
+    db.run('UPDATE contactos SET no_leido=1 WHERE id=?', [contactoId]);
+    // Etiquetas (la de la clave se crea si no existe; las pedidas solo si ya existen)
+    await _apiRun("INSERT OR IGNORE INTO etiquetas (nombre, color, usuario_id) VALUES (?, '#1565c0', NULL)", [etiquetas[0]]);
+    for (const nom of etiquetas) {
+      const e = await _apiGet('SELECT id, nombre FROM etiquetas WHERE nombre=? COLLATE NOCASE', [nom]); if (!e) continue;
+      const r = await _apiRun('INSERT OR IGNORE INTO contacto_etiquetas (contacto_id, etiqueta_id) VALUES (?,?)', [contactoId, e.id]);
+      if (r.changes) dispararWorkflows('etiqueta_agregada', { contacto_id: contactoId, etiqueta: e.nombre });
+    }
+    dispararWorkflows('lead_web', { contacto_id: contactoId, sucursal: k.sucursal });
+    _apiLog(req, { resultado, codigo: resultado === 'creado' ? 201 : 200, contacto_id: contactoId, telefono: d.telefono, nombre, idem });
+    // Meta (CAPI) despues de responder: no hace esperar a la web
+    const capi = k.enviar_capi ? 'enviando' : 'desactivado';
+    if (k.enviar_capi) capiLeadWeb(k, { nombre, telefono: d.telefono, email }, { ...d, ...visitante }).catch(e => console.error('[API web] CAPI', e.message));
+    const r = redir(b.redirect_url); if (r) return res.redirect(303, r);
+    res.status(resultado === 'creado' ? 201 : 200).json({ ok: true, resultado, contacto_id: contactoId, sucursal: existente ? (existente.sucursal || k.sucursal) : k.sucursal,
+      etiquetas, meta: capi, mensaje: resultado === 'creado' ? 'Prospecto registrado.' : 'El contacto ya existía: se actualizó con los datos de la web.' });
+  } catch (e) {
+    console.error('[API web] lead', e.message);
+    return fallar(500, 'error_interno', 'No se pudo registrar el prospecto. Intenta de nuevo en unos minutos.');
+  }
+});
+
+// ----- Administrar claves (solo admin) -----
+app.get('/api/integraciones/claves', auth, requireRole('admin'), async (req, res) => {
+  const rows = await _dbAll(`SELECT k.id, k.nombre, k.tipo, k.prefijo, k.numero_id, k.sucursal, k.dominios, k.etiqueta, k.enviar_capi, k.activo, k.creado_por_nombre,
+      k.created_at, k.ultimo_uso, k.usos, k.revocada_at,
+      (SELECT COUNT(*) FROM api_leads_log l WHERE l.clave_id=k.id AND l.resultado='creado') nuevos,
+      (SELECT COUNT(*) FROM api_leads_log l WHERE l.clave_id=k.id AND l.resultado='error' AND l.fecha>=datetime('now','-7 days')) errores_7d
+    FROM api_claves k ORDER BY k.revocada_at IS NOT NULL, k.id DESC`);
+  res.json({ ok: true, claves: rows.map(r => ({ ...r, dominios: (() => { try { return JSON.parse(r.dominios || '[]'); } catch (e) { return []; } })() })) });
+});
+function _apiDominiosDe(v) {
+  const arr = Array.isArray(v) ? v : String(v || '').split(/[\s,]+/);
+  return [...new Set(arr.map(d => String(d).toLowerCase().trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '')).filter(d => /^(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(d)))].slice(0, 20);
+}
+app.post('/api/integraciones/claves', auth, requireRole('admin'), async (req, res) => {
+  try {
+    const b = req.body || {};
+    const nombre = _apiTxt(b.nombre, 80), tipo = b.tipo === 'publica' ? 'publica' : 'secreta';
+    if (!nombre) return res.status(400).json({ error: 'Ponle un nombre a la clave (ej. "Landing San Rafael")' });
+    const num = await _apiGet('SELECT phone_number_id, sucursal FROM numeros WHERE phone_number_id=?', [b.numero_id]);
+    if (!num) return res.status(400).json({ error: 'Elige la sucursal (número) a la que llegan los prospectos' });
+    const dominios = _apiDominiosDe(b.dominios);
+    if (tipo === 'publica' && !dominios.length) return res.status(400).json({ error: 'Una clave pública necesita al menos un dominio permitido (ej. caralinda.mx)' });
+    const clave = 'br_' + (tipo === 'publica' ? 'pk' : 'sk') + '_' + require('crypto').randomBytes(24).toString('hex');
+    const r = await _apiRun(`INSERT INTO api_claves (nombre, tipo, prefijo, hash, numero_id, sucursal, dominios, etiqueta, enviar_capi, creado_por, creado_por_nombre)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?)`, [nombre, tipo, clave.slice(0, 10) + '…' + clave.slice(-4), _apiHash(clave), num.phone_number_id, num.sucursal,
+      JSON.stringify(dominios), _apiTxt(b.etiqueta, 40) || API_ETIQUETA_DEF, b.enviar_capi ? 1 : 0, req.user.id, req.user.nombre || null]);
+    res.json({ ok: true, id: r.lastID, clave, aviso: 'Copia la clave ahora: por seguridad no se vuelve a mostrar.' });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.put('/api/integraciones/claves/:id', auth, requireRole('admin'), async (req, res) => {
+  const b = req.body || {};
+  const k = await _apiGet('SELECT * FROM api_claves WHERE id=? AND revocada_at IS NULL', [req.params.id]);
+  if (!k) return res.status(404).json({ error: 'Clave no encontrada o revocada' });
+  const dominios = b.dominios !== undefined ? _apiDominiosDe(b.dominios) : JSON.parse(k.dominios || '[]');
+  if (k.tipo === 'publica' && !dominios.length) return res.status(400).json({ error: 'Una clave pública necesita al menos un dominio permitido' });
+  await _apiRun('UPDATE api_claves SET nombre=?, dominios=?, etiqueta=?, enviar_capi=?, activo=? WHERE id=?',
+    [_apiTxt(b.nombre, 80) || k.nombre, JSON.stringify(dominios), _apiTxt(b.etiqueta, 40) || k.etiqueta, b.enviar_capi !== undefined ? (b.enviar_capi ? 1 : 0) : k.enviar_capi,
+      b.activo !== undefined ? (b.activo ? 1 : 0) : k.activo, k.id]);
+  res.json({ ok: true });
+});
+app.post('/api/integraciones/claves/:id/revocar', auth, requireRole('admin'), async (req, res) => {
+  const r = await _apiRun('UPDATE api_claves SET activo=0, revocada_at=CURRENT_TIMESTAMP WHERE id=? AND revocada_at IS NULL', [req.params.id]);
+  res.json({ ok: true, revocadas: r.changes });
+});
+app.get('/api/integraciones/log', auth, requireRole('admin'), async (req, res) => {
+  const w = ['1=1'], p = [];
+  if (req.query.clave_id) { w.push('l.clave_id=?'); p.push(req.query.clave_id); }
+  if (req.query.resultado) { w.push('l.resultado=?'); p.push(req.query.resultado); }
+  const rows = await _dbAll(`SELECT l.id, l.fecha, l.clave_id, k.nombre clave, l.ip, l.origen_web, l.resultado, l.codigo, l.contacto_id, l.telefono, l.nombre, l.error
+    FROM api_leads_log l LEFT JOIN api_claves k ON k.id=l.clave_id WHERE ${w.join(' AND ')} ORDER BY l.id DESC LIMIT 200`, p);
+  res.json({ ok: true, log: rows });
+});
+
 app.listen(process.env.PORT, HOST, () => console.log(`Sistema WhatsApp corriendo en ${HOST}:${process.env.PORT}`));

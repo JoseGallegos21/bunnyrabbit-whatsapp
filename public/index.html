@@ -89,6 +89,8 @@ body{background:#111b21;height:100vh;height:100dvh;display:flex;align-items:cent
 .msg.entrante{background:#202c33;align-self:flex-start;border-radius:0 8px 8px 8px}
 .msg.saliente{background:#005c4b;align-self:flex-end;border-radius:8px 0 8px 8px}
 .msg-time{font-size:10px;color:#8696a0;margin-top:2px;text-align:right;display:flex;align-items:center;justify-content:flex-end;gap:3px}
+.msg-sistema{align-self:center;max-width:82%;background:#1d2b36;border:1px solid #2e4a5e;color:#d1e4f0;border-radius:10px;padding:9px 12px 5px;font-size:12.5px;line-height:1.5;margin:6px 0}
+.msg-sistema .msg-time{text-align:right}
 .msg-date-sep{text-align:center;margin:8px 0}
 .msg-date-sep span{background:#182229;color:#8696a0;font-size:11px;padding:4px 12px;border-radius:8px}
 .input-area{background:#202c33;padding:8px 12px;display:flex;gap:8px;align-items:center;border-top:1px solid #2a3942}
@@ -3546,6 +3548,12 @@ function renderMensajes(tel){
       lastDate=fechaStr;
     }
     var t=fecha.toLocaleTimeString('es-MX',{hour:'2-digit',minute:'2-digit'});
+    // Aviso del sistema (p. ej. prospecto que llegó por la web): tarjeta centrada, no es mensaje del cliente
+    if(m.direccion==='sistema'){
+      var escS=function(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');};
+      html+='<div class="msg-sistema">'+escS(m.mensaje).replace(/\n/g,'<br>')+'<div class="msg-time">'+t+'</div></div>';
+      return;
+    }
     var cls=m.direccion==='saliente'?'saliente':'entrante';
     var palomas='';
     if(cls==='saliente'){

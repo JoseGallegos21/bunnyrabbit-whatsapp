@@ -128,6 +128,7 @@ tr:last-child td{border-bottom:none}
         <div class="tab" onclick="showTab('facebook',this)">&#128279; Facebook CAPI</div>
         <div class="tab" onclick="showTab('workflows',this)">⚡ Automatizaciones</div>
         <div class="tab" onclick="showTab('calendario',this)">📅 Calendario</div>
+        <div class="tab" id="tabApi" onclick="showTab('api',this)">🔌 API web</div>
   </div>
 
   <div class="content">
@@ -582,6 +583,7 @@ tr:last-child td{border-bottom:none}
                   <option value="cita_completada">Se completa una cita</option>
                   <option value="etiqueta_agregada">Se añade una etiqueta</option>
                   <option value="etapa_cambio">El contacto cambia de etapa</option>
+                  <option value="lead_web">Llega un prospecto de la web</option>
                 </select>
                 <div id="wf_trigger_config" style="margin-top:8px"></div>
               </div>
@@ -718,6 +720,66 @@ tr:last-child td{border-bottom:none}
         <p style="font-size:13px;color:#666;margin-bottom:12px">Comparte tu hoja de compras (Google Sheets) con el <b>mismo correo de la cuenta de servicio de arriba</b> y pega su link/ID por sucursal. Cruzamos por teléfono, etiquetamos <b>"Compró"</b> y guardamos la <b>fecha de compra</b> (para remarketing por bloques). Se sincroniza solo cada 6h, o con el botón.</p>
         <div id="cplListaSuc"><p style="color:#999;text-align:center;padding:20px">Cargando sucursales...</p></div>
       </div>
+    </div>
+
+    <!-- API WEB: claves para que los sitios web manden prospectos -->
+    <div class="section" id="sec-api">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
+          <div>
+            <h2 style="margin-bottom:6px">🔌 API web: prospectos desde tus sitios</h2>
+            <p style="font-size:13px;color:#667781;max-width:640px;line-height:1.5">Cada clave manda los prospectos a <b>una sucursal</b>. Entran como contacto en etapa <b>Nuevo</b>, con su etiqueta, y aparecen en el chat de recepción. Dale la clave y la documentación a quien hace tu sitio.</p>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <a href="/api-docs.html" target="_blank" class="btn btn-edit" style="text-decoration:none">📘 Documentación</a>
+            <button class="btn btn-primary" onclick="apiAbrirNueva()">＋ Nueva clave</button>
+          </div>
+        </div>
+        <div id="apiNuevaRes" style="display:none;margin-top:16px"></div>
+      </div>
+      <div class="card">
+        <h2>Claves</h2>
+        <div id="apiClaves" style="overflow-x:auto"><p style="color:#999">Cargando...</p></div>
+      </div>
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+          <h2 style="margin:0">Últimos prospectos recibidos</h2>
+          <div style="display:flex;gap:8px">
+            <select id="apiLogFiltro" onchange="apiCargarLog()" style="padding:7px 10px;border:1px solid #ddd;border-radius:8px;font-size:13px">
+              <option value="">Todos</option><option value="creado">Nuevos</option><option value="actualizado">Ya existían</option><option value="duplicado">Repetidos</option>
+              <option value="error">Con error</option><option value="prueba">Pruebas</option><option value="spam">Spam bloqueado</option>
+            </select>
+            <button class="btn btn-sm btn-edit" onclick="apiCargarLog()">Actualizar</button>
+          </div>
+        </div>
+        <div id="apiLog" style="overflow-x:auto"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: nueva clave de API -->
+<div class="modal-overlay" id="modalApiClave">
+  <div class="modal" style="width:540px">
+    <h3>Nueva clave de API</h3>
+    <div class="form-group" style="margin-bottom:12px"><label>Nombre (para reconocerla)</label><input id="apk_nombre" placeholder="Ej. Landing microblading San Rafael"></div>
+    <div class="form-group" style="margin-bottom:12px"><label>Sucursal a la que llegan los prospectos</label><select id="apk_numero"></select></div>
+    <div class="form-group" style="margin-bottom:6px"><label>Tipo de clave</label>
+      <select id="apk_tipo" onchange="apiTipoCambio()">
+        <option value="secreta">Secreta — la usa el servidor del sitio, Zapier o Make (recomendada)</option>
+        <option value="publica">Pública — para un formulario que se manda desde el navegador</option>
+      </select>
+    </div>
+    <p id="apk_tipo_ayuda" style="font-size:12px;color:#667781;margin-bottom:12px;line-height:1.45"></p>
+    <div class="form-group" style="margin-bottom:12px"><label>Dominios permitidos <span id="apk_dom_req" style="color:#dc2626"></span></label><input id="apk_dominios" placeholder="caralinda.mx, landing.caralinda.mx"></div>
+    <div class="form-row">
+      <div class="form-group"><label>Etiqueta que se pone al prospecto</label><input id="apk_etiqueta" value="Web"></div>
+    </div>
+    <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;color:#333;cursor:pointer;margin-top:4px"><input type="checkbox" id="apk_capi" style="margin-top:2px"> Mandar el evento <b>Lead</b> a Meta (CAPI) con los datos de la web, para atribuir la campaña. Requiere el pixel configurado en la sucursal.</label>
+    <p id="apk_msg" style="font-size:13px;min-height:16px;margin-top:10px"></p>
+    <div class="modal-footer">
+      <button class="btn" style="background:#f0f2f5" onclick="document.getElementById('modalApiClave').classList.remove('open')">Cancelar</button>
+      <button class="btn btn-primary" id="apk_btn" onclick="apiCrearClave()">Crear clave</button>
     </div>
   </div>
 </div>
@@ -1032,6 +1094,99 @@ function showTab(id,el){
     if(id==='facebook'){setTimeout(function(){fbLoadNumeros();fbLoadStats();},100);}
     if(id==='workflows')wfCargar();
     if(id==='calendario'){cargarCalendarioConfig();cargarCPLConfig();}
+    if(id==='api'){apiCargarClaves();apiCargarLog();}
+}
+
+// ── API WEB: claves para que los sitios manden prospectos ──
+function apiEsc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+function apiFetch(url,opts){opts=opts||{};opts.headers=Object.assign({Authorization:'Bearer '+token,'Content-Type':'application/json'},opts.headers||{});
+  return fetch(url,opts).then(function(r){return r.json().catch(function(){return {error:'Respuesta inválida ('+r.status+')'};});}).catch(function(){return {error:'No se pudo conectar'};});}
+function apiFecha(f){ if(!f) return '—'; var d=new Date(String(f).replace(' ','T')+'Z'); return isNaN(d)?f:d.toLocaleString('es-MX',{dateStyle:'short',timeStyle:'short'}); }
+function apiTipoCambio(){
+  var pub=document.getElementById('apk_tipo').value==='publica';
+  document.getElementById('apk_tipo_ayuda').innerHTML = pub
+    ? 'Va en el código de la página, así que cualquiera puede verla: por eso <b>solo funciona desde los dominios que pongas abajo</b> y tiene un límite de 30 prospectos por minuto.'
+    : 'No debe ir nunca en el código de una página web: si se manda desde un navegador, la API la rechaza. Úsala desde el servidor del sitio, Zapier, Make o un webhook de WordPress/Wix.';
+  document.getElementById('apk_dom_req').textContent = pub ? '(obligatorio)' : '(opcional: a dónde puede regresar un formulario)';
+}
+function apiAbrirNueva(){
+  ['apk_nombre','apk_dominios'].forEach(function(id){document.getElementById(id).value='';});
+  document.getElementById('apk_etiqueta').value='Web'; document.getElementById('apk_capi').checked=false;
+  document.getElementById('apk_tipo').value='secreta'; apiTipoCambio(); document.getElementById('apk_msg').textContent='';
+  var sel=document.getElementById('apk_numero'); sel.innerHTML='<option value="">Cargando…</option>';
+  fetch('/api/numeros',{headers:{Authorization:'Bearer '+token}}).then(function(r){return r.json();}).then(function(ns){
+    ns=Array.isArray(ns)?ns:[];
+    sel.innerHTML='<option value="">— Elige la sucursal —</option>'+ns.map(function(n){return '<option value="'+apiEsc(n.phone_number_id)+'">'+apiEsc(n.sucursal||n.nombre||n.phone_number_id)+'</option>';}).join('');
+  });
+  document.getElementById('modalApiClave').classList.add('open');
+  setTimeout(function(){document.getElementById('apk_nombre').focus();},50);
+}
+function apiCrearClave(){
+  var g=function(id){return document.getElementById(id);}, msg=g('apk_msg');
+  var body={nombre:g('apk_nombre').value.trim(),numero_id:g('apk_numero').value,tipo:g('apk_tipo').value,dominios:g('apk_dominios').value,etiqueta:g('apk_etiqueta').value.trim()||'Web',enviar_capi:g('apk_capi').checked};
+  if(!body.nombre){msg.textContent='Ponle un nombre';msg.style.color='#dc2626';return;}
+  if(!body.numero_id){msg.textContent='Elige la sucursal';msg.style.color='#dc2626';return;}
+  g('apk_btn').disabled=true; msg.textContent='Creando…'; msg.style.color='#667781';
+  apiFetch('/api/integraciones/claves',{method:'POST',body:JSON.stringify(body)}).then(function(r){
+    g('apk_btn').disabled=false;
+    if(!r||!r.ok){msg.textContent=(r&&r.error)||'No se pudo crear';msg.style.color='#dc2626';return;}
+    g('modalApiClave').classList.remove('open');
+    var base=location.origin, k=r.clave, pub=body.tipo==='publica';
+    var curl='curl -X POST '+base+'/api/v1/leads \\\n  -H "Authorization: Bearer '+k+'" \\\n  -H "Content-Type: application/json" \\\n  -d \'{"nombre":"Ana López","telefono":"5512345678","servicio":"Microblading","prueba":true}\'';
+    var res=g('apiNuevaRes'); res.style.display='block';
+    res.innerHTML='<div style="background:#fffbea;border:1px solid #f0d77a;border-radius:10px;padding:14px 16px">'+
+      '<div style="font-weight:600;color:#7a5b00;margin-bottom:6px">🔑 Clave creada: cópiala ahora, no se vuelve a mostrar</div>'+
+      '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><code id="apiClaveTxt" style="background:#fff;border:1px solid #e6d9a6;border-radius:6px;padding:8px 10px;font-size:13px;word-break:break-all;flex:1">'+apiEsc(k)+'</code>'+
+      '<button class="btn btn-primary btn-sm" onclick="apiCopiar(\'apiClaveTxt\',this)">Copiar clave</button></div>'+
+      '<div style="font-size:12px;color:#667781;margin:12px 0 4px">'+(pub?'Prueba rápida (desde el servidor no funciona con clave pública; pruébala desde tu sitio con el ejemplo de la documentación):':'Prueba rápida en modo prueba (no guarda nada):')+'</div>'+
+      '<pre id="apiCurlTxt" style="background:#111b21;color:#d1e4f0;border-radius:8px;padding:10px 12px;font-size:12px;white-space:pre-wrap;word-break:break-all;margin:0">'+apiEsc(curl)+'</pre>'+
+      '<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button class="btn btn-sm btn-edit" onclick="apiCopiar(\'apiCurlTxt\',this)">Copiar ejemplo</button><a class="btn btn-sm btn-edit" style="text-decoration:none" href="/api-docs.html" target="_blank">Ver documentación</a>'+
+      '<button class="btn btn-sm" style="background:#f0f2f5" onclick="document.getElementById(\'apiNuevaRes\').style.display=\'none\'">Ya la guardé, ocultar</button></div></div>';
+    apiCargarClaves();
+  });
+}
+function apiCopiar(id,btn){
+  var t=document.getElementById(id).textContent;
+  (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){var o=btn.textContent;btn.textContent='✓ Copiado';setTimeout(function(){btn.textContent=o;},1500);})
+    .catch(function(){var r=document.createRange();r.selectNode(document.getElementById(id));getSelection().removeAllRanges();getSelection().addRange(r);});
+}
+function apiCargarClaves(){
+  apiFetch('/api/integraciones/claves').then(function(r){
+    var el=document.getElementById('apiClaves');
+    if(!r||!r.ok){el.innerHTML='<p style="color:#dc2626">'+apiEsc((r&&r.error)||'No se pudieron cargar')+'</p>';return;}
+    if(!r.claves.length){el.innerHTML='<p style="color:#999;font-size:13px">Aún no hay claves. Crea una con “＋ Nueva clave”.</p>';return;}
+    el.innerHTML='<table><thead><tr><th>Nombre</th><th>Sucursal</th><th>Tipo</th><th>Clave</th><th>Dominios</th><th>Meta</th><th>Recibidos</th><th>Último uso</th><th></th></tr></thead><tbody>'+
+      r.claves.map(function(k){
+        var rev=!!k.revocada_at;
+        var estado=rev?'<span class="badge" style="background:#fee2e2;color:#dc2626">Revocada</span>':(k.activo?'':'<span class="badge" style="background:#f0f2f5;color:#667781">Pausada</span>');
+        return '<tr style="'+(rev?'opacity:.55':'')+'"><td><b>'+apiEsc(k.nombre)+'</b> '+estado+'<div style="font-size:11px;color:#8696a0">etiqueta “'+apiEsc(k.etiqueta)+'” · por '+apiEsc(k.creado_por_nombre||'—')+'</div></td>'+
+          '<td>'+apiEsc(k.sucursal||'—')+'</td><td>'+(k.tipo==='publica'?'<span class="badge" style="background:#fff3e0;color:#e65100">Pública</span>':'<span class="badge badge-supervisor">Secreta</span>')+'</td>'+
+          '<td><code style="font-size:12px">'+apiEsc(k.prefijo)+'</code></td><td style="font-size:12px">'+(k.dominios.length?k.dominios.map(apiEsc).join('<br>'):'<span style="color:#ccc">—</span>')+'</td>'+
+          '<td>'+(k.enviar_capi?'✓ Lead':'<span style="color:#ccc">—</span>')+'</td>'+
+          '<td>'+(k.nuevos||0)+' nuevo(s)'+(k.errores_7d?'<div style="font-size:11px;color:#dc2626">'+k.errores_7d+' error(es) en 7 días</div>':'')+'</td><td style="font-size:12px">'+apiFecha(k.ultimo_uso)+'</td>'+
+          '<td style="white-space:nowrap">'+(rev?'':'<button class="btn btn-sm btn-edit" onclick="apiPausar('+k.id+','+(k.activo?0:1)+')">'+(k.activo?'Pausar':'Reactivar')+'</button> <button class="btn btn-sm btn-danger" onclick="apiRevocar('+k.id+',\''+apiEsc(k.nombre).replace(/'/g,'')+'\')">Revocar</button>')+'</td></tr>';
+      }).join('')+'</tbody></table>';
+  });
+}
+function apiPausar(id,activo){ apiFetch('/api/integraciones/claves/'+id,{method:'PUT',body:JSON.stringify({activo:!!activo})}).then(function(r){ if(r&&r.ok) apiCargarClaves(); else alert((r&&r.error)||'No se pudo'); }); }
+function apiRevocar(id,nombre){
+  if(!confirm('¿Revocar la clave "'+nombre+'"?\n\nEl sitio que la usa dejará de poder mandar prospectos de inmediato. No se puede deshacer: habría que crear una clave nueva.')) return;
+  apiFetch('/api/integraciones/claves/'+id+'/revocar',{method:'POST'}).then(function(r){ if(r&&r.ok) apiCargarClaves(); else alert((r&&r.error)||'No se pudo revocar'); });
+}
+function apiCargarLog(){
+  var f=document.getElementById('apiLogFiltro').value;
+  apiFetch('/api/integraciones/log'+(f?'?resultado='+encodeURIComponent(f):'')).then(function(r){
+    var el=document.getElementById('apiLog');
+    if(!r||!r.ok){el.innerHTML='<p style="color:#dc2626">'+apiEsc((r&&r.error)||'No se pudo cargar')+'</p>';return;}
+    if(!r.log.length){el.innerHTML='<p style="color:#999;font-size:13px">Todavía no llega ningún prospecto'+(f?' con ese filtro':'')+'.</p>';return;}
+    var chip={creado:['#e8f5e9','#2e7d32','Nuevo'],actualizado:['#e3f2fd','#1565c0','Ya existía'],duplicado:['#f0f2f5','#667781','Repetido'],error:['#fee2e2','#dc2626','Error'],prueba:['#f3e5f5','#6a1b9a','Prueba'],spam:['#fff3e0','#e65100','Spam']};
+    el.innerHTML='<table><thead><tr><th>Fecha</th><th>Clave</th><th>Resultado</th><th>Prospecto</th><th>Origen</th></tr></thead><tbody>'+
+      r.log.map(function(l){ var c=chip[l.resultado]||['#f0f2f5','#667781',l.resultado];
+        return '<tr><td style="font-size:12px;white-space:nowrap">'+apiFecha(l.fecha)+'</td><td>'+apiEsc(l.clave||'—')+'</td>'+
+          '<td><span class="badge" style="background:'+c[0]+';color:'+c[1]+'">'+c[2]+'</span>'+(l.error?'<div style="font-size:11px;color:#dc2626;max-width:280px">'+apiEsc(l.error)+'</div>':'')+'</td>'+
+          '<td>'+apiEsc(l.nombre||'—')+'<div style="font-size:11px;color:#8696a0">'+apiEsc(l.telefono||'')+'</div></td><td style="font-size:12px;color:#667781">'+apiEsc(l.origen_web||'servidor')+'</td></tr>';
+      }).join('')+'</tbody></table>';
+  });
 }
 
 // ── GOOGLE CALENDAR (config por sucursal) ──
@@ -2523,7 +2678,8 @@ var wfPlantillas = [];
 var WF_TRIGGERS = {
   cita_completada:  'Se completa una cita',
   etiqueta_agregada:'Se añade una etiqueta',
-  etapa_cambio:     'El contacto cambia de etapa'
+  etapa_cambio:     'El contacto cambia de etapa',
+  lead_web:         'Llega un prospecto de la web'
 };
 var WF_PASOS = {
   ramas:            {n:'🔀 Ramas (caminos)',    c:'#00838f'},

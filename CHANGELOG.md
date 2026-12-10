@@ -1,5 +1,22 @@
 # Changelog — BunnyRabbit
 
+## v1.25.0 — API web: prospectos desde sitios web (rama `feature/api-leads`, dic 2026)
+
+### Nuevo
+- **`POST /api/v1/leads`**: un sitio web, landing, Zapier/Make o el backend de un sitio manda prospectos con una clave de API. JSON o formulario HTML (`x-www-form-urlencoded`, con `redirect_url`/`redirect_error_url` a dominios permitidos). Campos: `nombre` y `telefono` obligatorios; `email`, `servicio`, `mensaje`, UTM, `pagina_url`, `fbc`/`fbp`/`fbclid`/`gclid`, `event_id`, `client_ip`/`client_user_agent`, `etiquetas` (solo existentes), `campos` extra; alias en inglés (`name`, `phone`, `service`…). Modo `prueba` (valida sin guardar). Trampa `_gotcha` para bots.
+- **Al recibirlo**: contacto en la sucursal de la clave (etapa Nuevo, prioridad Alta, origen `web`) o se actualiza el existente (cruce por últimos 10 dígitos; conserva nombre y primera campaña; Perdido→Nuevo; nota "🌐 Web"). Aviso en el chat de recepción como mensaje `direccion='sistema'` (no abre la ventana de 24 h) y `no_leido=1`. Etiqueta de la clave (default "Web"). Workflows con el disparador nuevo **`lead_web`** ("Llega un prospecto de la web"). Opcional por clave: **Lead a Meta (CAPI)** con em/ph/fn/ln/fbc/fbp/IP/UA/event_source_url y `event_id` para deduplicar con el Pixel.
+- **Claves** (`api_claves`): secreta `br_sk_…` (servidor; se rechaza si llega con `Origin`) y pública `br_pk_…` (navegador; solo desde los dominios permitidos). Solo se guarda el SHA-256; la clave se muestra una vez. Pausar/reactivar y revocar.
+- **Repetidos**: mismo teléfono por la misma clave en 10 min → `duplicado`; `Idempotency-Key`/`event_id` en 24 h → `duplicado`.
+- **Límites**: 60/min por IP, 120/min por clave secreta, 30/min por clave pública; 20 KB por prospecto. Textos sin `<`/`>` y recortados.
+- `GET /api/v1/ping` para comprobar la clave.
+- **Admin → 🔌 API web**: crear claves (sucursal, tipo, dominios, etiqueta, Lead a Meta), ver la clave una vez con ejemplo cURL, listado con uso y errores, pausar/revocar, y registro de los últimos prospectos (`api_leads_log`: nuevos, existentes, repetidos, errores, pruebas, spam).
+- **Documentación pública** `/api-docs.html` (campos, respuestas, errores, ejemplos cURL/Node/PHP/Python, formulario HTML, JavaScript con Pixel, WordPress CF7, Wix Velo, Zapier/Make, Meta, repetidos, límites, teléfonos), con tema claro/oscuro y versión para imprimir.
+- Chat (`index.html`): render de mensajes `sistema` como tarjeta centrada.
+- Columnas nuevas en `contactos`: `email`, `utm_*`, `pagina_url`, `servicio_interes`, `web_datos`, `ultimo_web_at`.
+
+### Pruebas
+- `tools/test_api.js` (lab): 31 verificaciones de punta a punta (permisos, claves, autenticación, origen, validación, prueba, alta, chat, etiquetas, repetidos, idempotencia, existente/Perdido, formulario HTML con redirecciones, trampa, log, revocación). Todas pasan.
+
 ## v1.24.0 — Botón «💰 Corte del día» para gerentes (7 dic 2026)
 
 - En el panel de gerentes, arriba a la derecha, hay un botón **💰 Corte del día** que abre directo el corte de su sucursal igual que lo ve recepción (Día y Semana, servicios, egresos, cuadre de caja, registrar servicio). Desde ahí puede cambiar de sucursal y regresar al panel. Antes había que entrar a la pestaña 💰 Cortes → Ver corte.

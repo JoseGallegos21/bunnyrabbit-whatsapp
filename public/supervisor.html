@@ -35,6 +35,29 @@
   .tab:hover { color: #e9edef; }
 
   .content { padding: 24px; max-width: 1400px; margin: 0 auto; }
+  /* v1.25: plantillas del gerente */
+  .spl-grid { display: grid; grid-template-columns: 1fr 320px; gap: 18px; align-items: start; }
+  @media (max-width: 860px) { .spl-grid { grid-template-columns: 1fr; } .spl-prev-wrap { position: static !important; } }
+  .spl-card { background: #1f2c34; border: 1px solid #2a3942; border-radius: 12px; padding: 18px; }
+  .spl-lbl { font-size: 12px; color: #8696a0; display: block; margin-bottom: 4px; }
+  .spl-lbl small { color: #667781; font-weight: 400; }
+  .spl-row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin-bottom: 12px; }
+  @media (max-width: 600px) { .spl-row { grid-template-columns: 1fr; } }
+  .spl-in { width: 100%; }
+  .spl-tipo { padding: 5px 12px; border: 1px solid #3d4f58; border-radius: 6px; background: #2a3942; color: #e9edef; font-size: 12px; cursor: pointer; }
+  .spl-tipo.on { background: #00a884; border-color: #00a884; color: #fff; }
+  .spl-tb { background: #2a3942; border: 1px solid #3d4f58; border-bottom: none; border-radius: 8px 8px 0 0; padding: 4px 8px; display: flex; gap: 6px; }
+  .spl-tb button { background: none; border: none; color: #e9edef; cursor: pointer; font-size: 13px; padding: 2px 6px; }
+  .spl-tb .var { color: #00a884; font-size: 12px; }
+  #spl_contenido { width: 100%; min-height: 110px; border-radius: 0 0 8px 8px; resize: vertical; font-family: inherit; }
+  .spl-cob { border: 1px solid #3d4f58; border-radius: 10px; max-height: 220px; overflow-y: auto; font-size: 13px; background: #18232a; }
+  .spl-cob label { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-bottom: 1px solid #2a3942; cursor: pointer; }
+  .spl-chip { padding: 2px 10px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+  .spl-btn-add { background: none; border: 1px dashed #3d4f58; border-radius: 6px; padding: 6px 14px; color: #00a884; cursor: pointer; font-size: 13px; margin-top: 4px; }
+  .spl-guardar { width: 100%; padding: 11px; background: #00a884; color: #fff; border: none; border-radius: 8px; cursor: pointer; font-size: 14px; font-weight: 600; margin-top: 6px; }
+  .spl-guardar:disabled { opacity: .6; cursor: default; }
+  .spl-bubble { background: #fff; color: #111; border-radius: 8px; padding: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.15); font-size: 13px; line-height: 1.5; }
+  .spl-help { width: 22px; height: 22px; border-radius: 50%; border: 1px solid #3d4f58; background: #2a3942; color: #53bdeb; cursor: pointer; font-weight: 700; font-size: 13px; line-height: 1; }
   .tab-panel { display: none; }
   .tab-panel.active { display: block; }
 
@@ -171,6 +194,7 @@
 <div class="tabs">
   <div class="tab active" onclick="switchTab('metricas', this)">📊 Métricas</div>
   <div class="tab" onclick="switchTab('solicitudes', this)">📥 Solicitudes <span id="solicitudesBadge" style="display:none;background:#e74c3c;color:#fff;border-radius:10px;padding:0 6px;font-size:11px;margin-left:2px"></span></div>
+  <div class="tab" onclick="switchTab('plantillas', this)">📝 Plantillas</div>
   <div class="tab" onclick="switchTab('remarketing', this)">📣 Remarketing</div>
   <div class="tab" onclick="switchTab('calendario', this)">📅 Calendario</div>
   <div class="tab" onclick="switchTab('chats', this)">💬 Chats</div>
@@ -277,6 +301,105 @@
     <div class="section-title">Solicitudes de remarketing</div>
     <p style="color:#8696a0;font-size:13px;margin:-8px 0 16px">Tus recepcionistas piden aprobación antes de enviar. Revisa contenido, costo y # de contactos.</p>
     <div id="solicitudesLista"><div class="loading">Cargando solicitudes...</div></div>
+  </div>
+
+  <!-- TAB PLANTILLAS (v1.25: el gerente crea plantillas de WhatsApp y elige a qué sucursales mandarlas) -->
+  <div class="tab-panel" id="tab-plantillas">
+    <div class="section-title" style="display:flex;align-items:center;gap:8px">Nueva plantilla de WhatsApp
+      <button type="button" class="spl-help" onclick="document.getElementById('splAyuda').style.display='flex'" title="Reglas para que Meta la apruebe">?</button>
+    </div>
+    <p style="color:#8696a0;font-size:13px;margin:-8px 0 16px">Escribe el mensaje, elige a qué sucursales mandarla y presiona <b>Guardar y enviar a Meta</b>. Meta la revisa (de minutos a 24 h); cuando diga <b>Aprobada</b> ya se puede usar en chats, difusiones y remarketing.</p>
+    <div class="spl-grid">
+      <div class="spl-card">
+        <div class="spl-row">
+          <div><label class="spl-lbl">Nombre</label><input type="text" id="spl_nombre" class="filter-input spl-in" placeholder="ej: promo_microblading" oninput="splNombre(this)"></div>
+          <div><label class="spl-lbl">Categoría</label>
+            <select id="spl_cat" class="filter-input spl-in"><option value="MARKETING">Marketing (promos)</option><option value="UTILITY">Utilidad (avisos y citas)</option></select></div>
+          <div><label class="spl-lbl">Idioma</label>
+            <select id="spl_idioma" class="filter-input spl-in"><option value="es_MX">Español (México)</option><option value="es">Español</option></select></div>
+        </div>
+        <div style="margin-bottom:12px">
+          <label class="spl-lbl">📢 Sucursales <small>· a cuáles se manda (escribe el nombre para ver cuáles ya la tienen)</small></label>
+          <div id="spl_cob" class="spl-cob"><div style="color:#8696a0;padding:10px">Escribe el nombre de la plantilla para elegir sucursales…</div></div>
+        </div>
+        <div style="margin-bottom:12px">
+          <label class="spl-lbl">Encabezado <small>· opcional</small></label>
+          <div style="display:flex;gap:6px;margin-bottom:8px">
+            <button type="button" class="spl-tipo on" data-t="NONE" onclick="splTipo(this)">Ninguno</button>
+            <button type="button" class="spl-tipo" data-t="TEXT" onclick="splTipo(this)">Texto</button>
+            <button type="button" class="spl-tipo" data-t="IMAGE" onclick="splTipo(this)">Imagen</button>
+          </div>
+          <div id="spl_htxt_w" style="display:none"><input type="text" id="spl_htxt" class="filter-input spl-in" maxlength="60" placeholder="Texto del encabezado (máx 60)" oninput="splPrev()"></div>
+          <div id="spl_himg_w" style="display:none">
+            <input type="file" id="spl_hfile" accept="image/*" onchange="splImagen(this)" style="color:#8696a0;font-size:13px">
+            <span id="spl_hstat" style="font-size:12px;color:#8696a0;margin-left:6px"></span>
+            <input type="hidden" id="spl_himg">
+          </div>
+        </div>
+        <div style="margin-bottom:12px">
+          <label class="spl-lbl">Mensaje</label>
+          <div class="spl-tb">
+            <button type="button" onclick="splFmt('*')" title="Negrita"><b>B</b></button>
+            <button type="button" onclick="splFmt('_')" title="Cursiva"><i>I</i></button>
+            <button type="button" onclick="splFmt('~')" title="Tachado"><s>S</s></button>
+            <button type="button" class="var" onclick="splVar()" title="Agrega un dato que cambia en cada envío (ej. el nombre de la clienta)">+ Variable</button>
+          </div>
+          <textarea id="spl_contenido" class="filter-input" placeholder="Hola {{1}}, ..." oninput="splPrev();splMuestras()"></textarea>
+          <div style="display:flex;justify-content:space-between;margin-top:4px;font-size:11px;color:#667781"><span>{{1}}, {{2}}… son variables (ej. el nombre de la clienta)</span><span id="spl_cnt">0/1028</span></div>
+        </div>
+        <div id="spl_mu_w" style="display:none;margin-bottom:12px">
+          <label class="spl-lbl">Ejemplos de las variables <small>· Meta los pide para aprobar</small></label>
+          <div id="spl_mu"></div>
+        </div>
+        <div style="margin-bottom:12px">
+          <label class="spl-lbl">Pie de página <small>· opcional</small></label>
+          <input type="text" id="spl_footer" class="filter-input spl-in" maxlength="60" placeholder="Ej: Responde STOP para no recibir promociones" oninput="splPrev()">
+        </div>
+        <div style="margin-bottom:12px">
+          <label class="spl-lbl">Botones de respuesta rápida <small>· opcional, máx 3</small></label>
+          <div id="spl_btns"></div>
+          <button type="button" class="spl-btn-add" id="spl_btn_add" onclick="splBoton()">+ Agregar botón</button>
+        </div>
+        <button type="button" class="spl-guardar" id="spl_guardar" onclick="splGuardar()">Guardar y enviar a Meta</button>
+        <p id="spl_msg" style="font-size:13px;margin-top:8px;text-align:center"></p>
+      </div>
+      <div class="spl-prev-wrap" style="position:sticky;top:70px">
+        <div style="background:#0b141a;border:1px solid #2a3942;border-radius:12px;padding:16px">
+          <p style="text-align:center;font-size:11px;color:#8696a0;margin-bottom:10px">Vista previa · así le llega a la clienta</p>
+          <div class="spl-bubble">
+            <div id="splp_h" style="margin-bottom:6px;font-weight:700;display:none"></div>
+            <div id="splp_b" style="white-space:pre-wrap;word-break:break-word">El mensaje aparecerá aquí…</div>
+            <div id="splp_f" style="font-size:11px;color:#8696a0;margin-top:6px;display:none"></div>
+            <div style="font-size:10px;color:#999;text-align:right;margin-top:4px">4:20 pm ✓✓</div>
+          </div>
+          <div id="splp_btns" style="margin-top:6px"></div>
+        </div>
+      </div>
+    </div>
+    <div class="section-title" style="margin-top:26px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+      <span>Plantillas de las sucursales</span>
+      <span style="display:flex;align-items:center;gap:10px"><span id="spl_sync_msg" style="font-size:12px;color:#8696a0;font-weight:400"></span>
+        <button type="button" class="filter-input" style="cursor:pointer;color:#00a884;font-weight:600" onclick="splSync()">🔄 Revisar estado en Meta</button></span>
+    </div>
+    <div class="tabla-container" style="overflow-x:auto">
+      <table><thead><tr><th>Nombre</th><th>Sucursal</th><th>Categoría</th><th>Mensaje</th><th>Estado</th></tr></thead>
+      <tbody id="spl_tabla"><tr><td colspan="5" class="loading">Cargando…</td></tr></tbody></table>
+    </div>
+    <div id="splAyuda" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:2000;align-items:center;justify-content:center;padding:16px" onclick="if(event.target===this)this.style.display='none'">
+      <div style="background:#1f2c34;border:1px solid #2a3942;border-radius:14px;max-width:600px;width:100%;max-height:88vh;overflow:auto;padding:22px;font-size:13.5px;line-height:1.6;color:#e9edef">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><b style="font-size:16px">Reglas para que Meta la apruebe</b>
+          <button onclick="document.getElementById('splAyuda').style.display='none'" style="background:none;border:none;color:#8696a0;font-size:24px;cursor:pointer">×</button></div>
+        <ul style="padding-left:20px">
+          <li><b>Nombre:</b> solo minúsculas, números y guion bajo. Sin espacios ni acentos (el sistema lo corrige solo).</li>
+          <li><b>Categoría:</b> si es promoción, <b>Marketing</b>. Utilidad es solo para avisos, citas y confirmaciones; si pones una promo en Utilidad, Meta la cambia.</li>
+          <li><b>Variables</b> ({{1}}, {{2}}…): siempre con su ejemplo, numeradas en orden y con texto antes y después (no al inicio ni al final del mensaje).</li>
+          <li><b>Imagen de encabezado:</b> horizontal; una vertical se recorta.</li>
+          <li>Sin faltas de ortografía, sin MAYÚSCULAS de más ni demasiados emojis.</li>
+          <li>Sin links acortados, sin pedir tarjetas ni contraseñas y sin prometer resultados («garantizado», «100% seguro»).</li>
+          <li>Máximo 1028 caracteres de mensaje, 60 de pie y 3 botones de 25 caracteres.</li>
+        </ul>
+      </div>
+    </div>
   </div>
 
   <!-- TAB REMARKETING (el gerente envía directo a una sucursal) -->
@@ -469,6 +592,146 @@ function logout() {
   window.location.href = '/';
 }
 
+// ── PLANTILLAS (v1.25: el gerente crea plantillas y las manda a las sucursales que elija) ──
+var splTipoH = 'NONE', splNums = {}, splCobTimer = null, splCobUlt = '';
+function splE(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function splInit(){
+  api('/api/numeros').then(function(n){ (Array.isArray(n)?n:[]).forEach(function(x){ splNums[x.phone_number_id] = x.sucursal || x.nombre || x.phone_number_id; }); splCargar(); }).catch(splCargar);
+  splPrev();
+}
+function splNombre(el){
+  el.value = (el.value||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/\s+/g,'_').replace(/[^a-z0-9_]/g,'');
+  clearTimeout(splCobTimer); splCobTimer = setTimeout(splCobertura, 600);
+}
+function splCobertura(){
+  var cont = document.getElementById('spl_cob'), nombre = document.getElementById('spl_nombre').value;
+  if(!nombre){ cont.innerHTML='<div style="color:#8696a0;padding:10px">Escribe el nombre de la plantilla para elegir sucursales…</div>'; splCobUlt=''; return; }
+  if(nombre === splCobUlt) return; splCobUlt = nombre;
+  var sel = {}; cont.querySelectorAll('.spl-c').forEach(function(c){ sel[c.value] = c.checked; });
+  api('/api/plantillas/cobertura?nombre=' + encodeURIComponent(nombre)).then(function(rows){
+    if(!Array.isArray(rows) || !rows.length){ cont.innerHTML='<div style="color:#f15c6d;padding:10px">No hay sucursales conectadas a WhatsApp para mandar plantillas.</div>'; return; }
+    cont.innerHTML = rows.map(function(n){
+      var ya = n.tiene, on = ya || (n.phone_number_id in sel ? sel[n.phone_number_id] : true);
+      return '<label' + (ya ? ' style="cursor:default;opacity:.85"' : '') + '><input type="checkbox" class="spl-c" value="' + splE(n.phone_number_id) + '"' + (ya ? ' checked disabled' : (on ? ' checked' : '')) + ' style="width:16px;height:16px">' +
+        '<span style="flex:1">🏢 ' + splE(n.sucursal || n.phone_number_id) + '</span>' +
+        (ya ? '<span class="spl-chip" style="background:#103529;color:#00a884">✓ Ya la tiene</span>' : '<span class="spl-chip" style="background:#3b2a12;color:#ffb74d">Se manda</span>') + '</label>';
+    }).join('');
+  }).catch(function(){ cont.innerHTML='<div style="color:#f15c6d;padding:10px">No se pudieron cargar las sucursales.</div>'; });
+}
+function splTipo(b){
+  splTipoH = b.dataset.t;
+  document.querySelectorAll('.spl-tipo').forEach(function(x){ x.classList.toggle('on', x === b); });
+  document.getElementById('spl_htxt_w').style.display = splTipoH === 'TEXT' ? 'block' : 'none';
+  document.getElementById('spl_himg_w').style.display = splTipoH === 'IMAGE' ? 'block' : 'none';
+  splPrev();
+}
+function splImagen(inp){
+  var f = inp.files && inp.files[0], st = document.getElementById('spl_hstat'); if(!f) return;
+  st.textContent = 'Subiendo…'; st.style.color = '#ffb74d';
+  var fd = new FormData(); fd.append('imagen', f);
+  fetch('/api/upload', { method:'POST', headers:{ Authorization:'Bearer ' + TOKEN }, body: fd }).then(function(r){ return r.json(); }).then(function(d){
+    if(d && d.ok){ document.getElementById('spl_himg').value = d.url; st.textContent = '✓ Lista'; st.style.color = '#00a884'; splPrev(); }
+    else { st.textContent = 'Error: ' + ((d && d.error) || 'no se subió'); st.style.color = '#f15c6d'; }
+  }).catch(function(){ st.textContent = 'Error de conexión'; st.style.color = '#f15c6d'; });
+}
+function splFmt(m){
+  var ta = document.getElementById('spl_contenido'), a = ta.selectionStart, b = ta.selectionEnd, t = ta.value;
+  ta.value = t.slice(0,a) + m + t.slice(a,b) + m + t.slice(b); ta.focus(); ta.selectionStart = a + 1; ta.selectionEnd = b + 1; splPrev();
+}
+function splVar(){
+  var ta = document.getElementById('spl_contenido'), usadas = (ta.value.match(/\{\{(\d+)\}\}/g) || []).map(function(v){ return +v.replace(/\D/g,''); });
+  var n = usadas.length ? Math.max.apply(null, usadas) + 1 : 1, tag = '{{' + n + '}}', a = ta.selectionStart;
+  ta.value = ta.value.slice(0,a) + tag + ta.value.slice(ta.selectionEnd); ta.focus(); ta.selectionStart = ta.selectionEnd = a + tag.length;
+  splPrev(); splMuestras();
+}
+function splVarsUnicas(){ var u = []; (document.getElementById('spl_contenido').value.match(/\{\{(\d+)\}\}/g) || []).forEach(function(v){ if(u.indexOf(v) < 0) u.push(v); }); return u; }
+function splMuestras(){
+  var u = splVarsUnicas(), w = document.getElementById('spl_mu_w'), c = document.getElementById('spl_mu');
+  if(!u.length){ w.style.display = 'none'; return; }
+  var prev = {}; c.querySelectorAll('input').forEach(function(i){ prev[i.dataset.v] = i.value; });
+  w.style.display = 'block';
+  c.innerHTML = u.map(function(v){ return '<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><span class="spl-chip" style="background:#103529;color:#00a884;min-width:40px;text-align:center">' + v + '</span>' +
+    '<input type="text" class="filter-input" style="flex:1" data-v="' + v + '" placeholder="Ej: María" value="' + splE(prev[v] || '') + '" oninput="splPrev()"></div>'; }).join('');
+}
+function splMuestrasData(){ return splVarsUnicas().map(function(v){ var i = document.querySelector('#spl_mu input[data-v="' + v + '"]'); return i ? i.value.trim() : ''; }); }
+function splBoton(){
+  var c = document.getElementById('spl_btns'); if(c.children.length >= 3) return;
+  var d = document.createElement('div'); d.style.cssText = 'display:flex;gap:6px;margin-bottom:6px';
+  d.innerHTML = '<input type="text" class="filter-input spl-bt" maxlength="25" placeholder="Ej: Quiero info" style="flex:1" oninput="splPrev()">' +
+    '<button type="button" class="filter-input" style="cursor:pointer;color:#f15c6d" onclick="this.parentNode.remove();splPrev();document.getElementById(\'spl_btn_add\').style.display=\'\'">✕</button>';
+  c.appendChild(d); d.querySelector('input').focus();
+  if(c.children.length >= 3) document.getElementById('spl_btn_add').style.display = 'none';
+}
+function splBotonesData(){ return Array.prototype.map.call(document.querySelectorAll('#spl_btns .spl-bt'), function(i){ return i.value.trim(); }).filter(Boolean).map(function(t){ return { type:'QUICK_REPLY', text:t }; }); }
+function splPrev(){
+  var h = document.getElementById('splp_h');
+  if(splTipoH === 'TEXT'){ var t = document.getElementById('spl_htxt').value; h.style.display = t ? 'block' : 'none'; h.textContent = t; }
+  else if(splTipoH === 'IMAGE'){ var u = document.getElementById('spl_himg').value; h.style.display = u ? 'block' : 'none'; h.innerHTML = u ? '<img src="' + splE(u) + '" style="width:100%;border-radius:6px;display:block">' : ''; }
+  else h.style.display = 'none';
+  var raw = document.getElementById('spl_contenido').value;
+  document.getElementById('spl_cnt').textContent = raw.length + '/1028';
+  var mu = splMuestrasData(), vs = splVarsUnicas();
+  var b = splE(raw || 'El mensaje aparecerá aquí…');
+  vs.forEach(function(v, i){ if(mu[i]) b = b.split(v).join('<span style="background:#e7f8f1;border-radius:3px;padding:0 2px">' + splE(mu[i]) + '</span>'); });
+  b = b.replace(/\*([^*\n]+)\*/g,'<b>$1</b>').replace(/_([^_\n]+)_/g,'<i>$1</i>').replace(/~([^~\n]+)~/g,'<s>$1</s>');
+  document.getElementById('splp_b').innerHTML = b;
+  var f = document.getElementById('spl_footer').value, pf = document.getElementById('splp_f');
+  pf.style.display = f ? 'block' : 'none'; pf.textContent = f;
+  document.getElementById('splp_btns').innerHTML = splBotonesData().map(function(x){ return '<div style="background:#fff;border-radius:8px;padding:8px;text-align:center;color:#00a5f4;font-size:13px;margin-bottom:4px">↩ ' + splE(x.text) + '</div>'; }).join('');
+}
+function splGuardar(){
+  var msg = document.getElementById('spl_msg'), err = function(t){ msg.textContent = t; msg.style.color = '#f15c6d'; };
+  var nombre = document.getElementById('spl_nombre').value, contenido = document.getElementById('spl_contenido').value.trim();
+  if(!nombre) return err('Ponle nombre a la plantilla');
+  if(!contenido) return err('Escribe el mensaje');
+  if(contenido.length > 1028) return err('El mensaje pasa de 1028 caracteres');
+  var mu = splMuestrasData(); if(mu.some(function(x){ return !x; })) return err('Llena el ejemplo de cada variable ({{1}}, {{2}}…)');
+  if(/^\s*\{\{\d+\}\}|\{\{\d+\}\}\s*$/.test(contenido)) return err('Meta no acepta una variable al inicio o al final del mensaje: agrega texto antes o después');
+  if(splTipoH === 'TEXT' && !document.getElementById('spl_htxt').value.trim()) return err('Escribe el texto del encabezado o elige «Ninguno»');
+  if(splTipoH === 'IMAGE' && !document.getElementById('spl_himg').value) return err('Sube la imagen del encabezado o elige «Ninguno»');
+  var nums = Array.prototype.map.call(document.querySelectorAll('#spl_cob .spl-c:checked:not(:disabled)'), function(c){ return c.value; });
+  if(!nums.length) return err(document.querySelector('#spl_cob .spl-c') ? 'Elige al menos una sucursal (las que dicen «Ya la tiene» no se vuelven a mandar)' : 'Espera a que carguen las sucursales');
+  var data = { nombre: nombre, categoria: document.getElementById('spl_cat').value, idioma: document.getElementById('spl_idioma').value, contenido: contenido,
+    header_type: splTipoH, header_text: splTipoH === 'TEXT' ? document.getElementById('spl_htxt').value.trim() : '', header_image: splTipoH === 'IMAGE' ? document.getElementById('spl_himg').value : '',
+    footer: document.getElementById('spl_footer').value.trim(), botones: splBotonesData(), muestras: mu, numeros: nums };
+  var btn = document.getElementById('spl_guardar'); btn.disabled = true; btn.textContent = 'Enviando a Meta…'; msg.textContent = '';
+  api('/api/plantillas', { method:'POST', body: JSON.stringify(data) }).then(function(d){
+    btn.disabled = false; btn.textContent = 'Guardar y enviar a Meta';
+    if(!d || !d.ok) return err((d && d.error) || 'No se pudo guardar');
+    var malas = (d.resultados || []).filter(function(r){ return r.estado !== 'enviada'; });
+    if(!malas.length){ msg.innerHTML = '✓ Enviada a Meta para ' + d.total + ' sucursal' + (d.total === 1 ? '' : 'es') + '. Queda <b>En revisión</b> hasta que Meta la apruebe.'; msg.style.color = '#00a884'; }
+    else { msg.innerHTML = '⚠ Enviada a ' + (d.enviadas || 0) + ' de ' + d.total + '. Con problema: ' + malas.map(function(r){ return splE(r.sucursal) + (r.error ? ' (' + splE(r.error) + ')' : (r.estado === 'sin_waba' ? ' (sucursal sin conexión a Meta)' : '')); }).join(', '); msg.style.color = '#ffb74d'; }
+    if(!malas.length){
+      ['spl_nombre','spl_contenido','spl_footer','spl_htxt','spl_himg'].forEach(function(id){ document.getElementById(id).value = ''; });
+      document.getElementById('spl_btns').innerHTML = ''; document.getElementById('spl_btn_add').style.display = '';
+      document.getElementById('spl_hstat').textContent = ''; document.getElementById('spl_hfile').value = '';
+      splTipo(document.querySelector('.spl-tipo[data-t="NONE"]')); splMuestras(); splCobUlt = ''; splCobertura();
+    }
+    splCargar();
+  }).catch(function(){ btn.disabled = false; btn.textContent = 'Guardar y enviar a Meta'; err('Error de conexión'); });
+}
+var SPL_EST = { aprobada:['Aprobada','#00a884','#103529'], enviada:['En revisión','#53bdeb','#11304a'], pendiente:['Pendiente','#ffb74d','#3b2a12'], rechazada:['Rechazada','#f15c6d','#3d1a1f'],
+  error_envio:['Error al enviar','#f15c6d','#3d1a1f'], pausada:['Pausada','#ce93d8','#2e1a33'], deshabilitada:['Deshabilitada','#8696a0','#26323a'], en_apelacion:['En apelación','#53bdeb','#11304a'] };
+function splCargar(){
+  api('/api/plantillas').then(function(d){
+    var tb = document.getElementById('spl_tabla'); d = Array.isArray(d) ? d.slice().sort(function(a,b){ return (b.id||0) - (a.id||0); }) : [];
+    if(!d.length){ tb.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#8696a0;padding:18px">Todavía no hay plantillas</td></tr>'; return; }
+    tb.innerHTML = d.map(function(p){
+      var e = SPL_EST[p.estado_meta || 'pendiente'] || [p.estado_meta, '#8696a0', '#26323a'], c = p.contenido || '', bt = []; try { bt = JSON.parse(p.botones || '[]'); } catch(x){}
+      return '<tr><td style="font-weight:600">' + splE(p.nombre) + '</td><td>' + splE(splNums[p.phone_number_id] || p.phone_number_id || 'Todas') + '</td><td style="color:#8696a0">' + splE(p.categoria) + '</td>' +
+        '<td style="max-width:320px;color:#d1d7db">' + splE(c.slice(0, 90)) + (c.length > 90 ? '…' : '') + (bt.length ? '<div style="margin-top:4px">' + bt.map(function(t){ return '<span class="spl-chip" style="background:#26323a;color:#d1d7db;margin-right:4px">↩ ' + splE(t) + '</span>'; }).join('') + '</div>' : '') + '</td>' +
+        '<td><span class="spl-chip" style="color:' + e[1] + ';background:' + e[2] + '">● ' + e[0] + '</span></td></tr>';
+    }).join('');
+  });
+}
+function splSync(){
+  var m = document.getElementById('spl_sync_msg'); m.textContent = 'Revisando con Meta…'; m.style.color = '#ffb74d';
+  api('/api/plantillas/sync', { method:'POST' }).then(function(d){
+    if(d && d.ok){ m.textContent = '✓ ' + (d.actualizadas || 0) + ' actualizadas' + (d.importadas ? ' · ' + d.importadas + ' nuevas' : ''); m.style.color = '#00a884'; splCargar(); }
+    else { m.textContent = (d && d.error) || 'No se pudo revisar'; m.style.color = '#f15c6d'; }
+  }).catch(function(){ m.textContent = 'Error de conexión'; m.style.color = '#f15c6d'; });
+}
+
 // ── REMARKETING (envío directo del gerente hacia una sucursal) ──
 function rmkInit(){
   api('/api/numeros').then(function(nums){
@@ -547,6 +810,7 @@ function switchTab(tab, el) {
   document.getElementById('tab-' + tab).classList.add('active');
   if (tab === 'metricas') cargarSucursalesMet().then(cargarMetricas);
   if (tab === 'solicitudes') cargarSolicitudes();
+  if (tab === 'plantillas') splInit();
   if (tab === 'remarketing') rmkInit();
   if (tab === 'calendario') {
     cargarSucursalesFiltro()

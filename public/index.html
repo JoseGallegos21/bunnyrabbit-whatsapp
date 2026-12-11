@@ -364,7 +364,7 @@ body.solo-cortes .barra-volver-movil{display:none!important}
               <div style="display:flex;gap:12px;margin-bottom:12px;flex-wrap:wrap">
                 <div style="flex:1;min-width:180px">
                   <label style="font-size:12px;color:#666;display:block;margin-bottom:4px">Nombre</label>
-                  <input type="text" id="np_nombre" placeholder="ej: saludo_inicial" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px;font-size:13px;box-sizing:border-box">
+                  <input type="text" id="np_nombre" placeholder="ej: saludo_inicial" oninput="this.value=this.value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,'_').replace(/[^a-z0-9_]/g,'')" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px;font-size:13px;box-sizing:border-box">
                 </div>
                 <div style="flex:1;min-width:140px">
                   <label style="font-size:12px;color:#666;display:block;margin-bottom:4px">Categoría</label>
@@ -1238,7 +1238,12 @@ function guardarPlantillaPanel(){
   .then(function(r){return r.json()})
   .then(function(d){
     if(d.ok){
-      msg.textContent='✓ Guardada y enviada a Meta'; msg.style.color='#2e7d32';
+      // v1.25: no decir "enviada" si la sucursal no está conectada a Meta o Meta la rechazó al recibirla
+      if(d.estado==='sin_waba'||d.estado==='error_envio'){
+        msg.textContent = d.estado==='sin_waba' ? '⚠ Se guardó, pero esta sucursal no está conectada a Meta: avisa a tu gerente' : '⚠ Se guardó, pero Meta no la recibió: revisa el texto o avisa a tu gerente';
+        msg.style.color='#b8860b'; cargarPlantillasPanel(); return;
+      }
+      msg.textContent='✓ Enviada a Meta: queda «En revisión» hasta que la aprueben'; msg.style.color='#2e7d32';
       document.getElementById('np_nombre').value='';
       document.getElementById('np_contenido').value='';
       document.getElementById('np_footer').value='';

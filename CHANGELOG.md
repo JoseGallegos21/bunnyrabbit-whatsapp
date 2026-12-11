@@ -1,5 +1,12 @@
 # Changelog — BunnyRabbit
 
+## v1.25.0 — Los gerentes crean plantillas de WhatsApp (10 dic 2026)
+
+- Nueva pestaña **📝 Plantillas** en el panel de gerentes: nombre (se corrige solo a minúsculas y guion bajo), categoría (Marketing / Utilidad), idioma, **a qué sucursales mandarla** (marca cuáles ya la tienen), encabezado (ninguno, texto o imagen), mensaje con negritas y **+ Variable** con sus ejemplos, pie y hasta 3 botones, con vista previa de cómo le llega a la clienta. «Guardar y enviar a Meta» la manda a cada sucursal elegida y dice cuáles fallaron.
+- Abajo, la lista de plantillas de todas las sucursales con su estado (Aprobada, En revisión, Rechazada…) y el botón «🔄 Revisar estado en Meta». Botón «?» con las reglas para que Meta la apruebe.
+- Validaciones antes de mandar: ejemplos de variables llenos, sin variable al inicio o al final, encabezado completo y al menos una sucursal.
+- Recepción: el nombre de la plantilla se corrige solo (minúsculas, sin acentos ni espacios) y el aviso ya no dice «enviada» cuando la sucursal no está conectada a Meta o Meta no la recibió.
+
 ## v1.24.0 — Botón «💰 Corte del día» para gerentes (7 dic 2026)
 
 - En el panel de gerentes, arriba a la derecha, hay un botón **💰 Corte del día** que abre directo el corte de su sucursal igual que lo ve recepción (Día y Semana, servicios, egresos, cuadre de caja, registrar servicio). Desde ahí puede cambiar de sucursal y regresar al panel. Antes había que entrar a la pestaña 💰 Cortes → Ver corte.

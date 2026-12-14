@@ -345,9 +345,25 @@ function seedCorteDefaults() {
 function _normServicio(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim(); }
 // Tasa de comision: primero una regla para ese servicio en especifico ("servicio:pomada"),
 // si no, la del tipo de servicio; prefiere la de la sucursal sobre la global.
-// Comision de un servicio: precio x tasa redondeado a centavos (el Excel guarda cada comision ya redondeada,
-// p. ej. 1565 x 25.5% = 399.075 -> 399.08). El 1e-9 evita que 399.0749999 por punto flotante baje a 399.07.
-function comisionServicio(precio, tasa) { return Math.round((nz(precio) * nz(tasa) + 1e-9) * 100) / 100; }
+// Comision de un servicio, igual que la columna Comisiones del Excel (v1.26): el Excel saca el 85% del precio y a eso le
+// aplica el porcentaje de la tecnica (35% pestañas, 30% micro). La tasa guardada ya viene multiplicada (0.2975 = 0.35 x 0.85),
+// asi que se separa para multiplicar en el mismo orden que el Excel y redondear igual que el:
+// 850 x 0.85 x 0.35 = 252.87 · 530 -> 157.67 · 150 -> 44.63 · 1565 x 0.85 x 0.30 = 399.08.
+// Tasas que no son "x 0.85" (p. ej. remocion 50%) van directo: precio x tasa.
+function comisionServicio(precio, tasa) {
+  precio = nz(precio); tasa = nz(tasa);
+  if (!tasa || !precio) return 0;
+  const base = Math.round(tasa / 0.85 * 10000) / 10000;
+  if (Math.abs(base * 0.85 - tasa) < 1e-9) return Math.round(precio * 0.85 * base * 100) / 100;
+  return Math.round((precio * tasa + 1e-9) * 100) / 100;
+}
+// Distancia de edicion (para reconocer "Ponada" = "Pomada" en las reglas por servicio)
+function _lev(a, b) {
+  const m = a.length, n = b.length; if (Math.abs(m - n) > 1) return 9;
+  const d = Array.from({ length: m + 1 }, (_, i) => [i]); for (let j = 1; j <= n; j++) d[0][j] = j;
+  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[m][n];
+}
 // Una regla "servicio:remocion" tambien aplica a los servicios que EMPIEZAN asi ("Remoción láser", "Remoción de ceja").
 function tasaComision(tipoServicio, sucursal, servicio) {
   const ns = servicio ? _normServicio(servicio) : '';
@@ -357,10 +373,12 @@ function tasaComision(tipoServicio, sucursal, servicio) {
       const deSuc = (a, b) => (a.sucursal ? 0 : 1) - (b.sucursal ? 0 : 1);
       const reglaServ = r => String(r.tipo_servicio || '').startsWith('servicio:') ? String(r.tipo_servicio).slice(9) : null;
       const exacta = rows.filter(r => ns && reglaServ(r) === ns).sort(deSuc);
+      // con una letra de diferencia (error de dedo: "Ponada", "Pomda") tambien cuenta, si la regla tiene 5+ letras
+      const parecida = rows.filter(r => { const k = reglaServ(r); return ns && k && k.length >= 5 && !ns.includes(' ') && _lev(ns, k) === 1; }).sort(deSuc);
       const prefijo = rows.filter(r => { const k = reglaServ(r); return ns && k && ns.startsWith(k + ' '); })
         .sort((a, b) => (b.tipo_servicio.length - a.tipo_servicio.length) || deSuc(a, b));
       const tipo = rows.filter(r => r.tipo_servicio === (tipoServicio || '')).sort(deSuc);
-      const r = exacta[0] || prefijo[0] || tipo[0];
+      const r = exacta[0] || parecida[0] || prefijo[0] || tipo[0];
       resolve(r ? Number(r.tasa) : 0);
     });
   });
@@ -2335,20 +2353,112 @@ app.get('/api/servicios', auth, (req, res) => {
 });
 
 // Anular un servicio (la tecnica solo puede anular los suyos)
-app.post('/api/servicios/:id/anular', auth, requireRole('tecnica', 'recepcionista', 'admin', 'supervisor'), async (req, res) => {
+// v1.26: solo la recepcion (y admin) cambia o anula servicios ya registrados; cada cambio le llega a la gerente.
+app.post('/api/servicios/:id/anular', auth, requireRole('recepcionista', 'admin'), async (req, res) => {
   try {
     const s = await new Promise(r => db.get('SELECT * FROM servicios WHERE id=?', [req.params.id], (e, x) => r(x)));
     if (!s || s.anulado) return res.json({ ok: true, anulados: 0 });
-    if (req.user.rol === 'tecnica' && s.tecnica_id !== req.user.id) return res.status(403).json({ error: 'Ese servicio no es tuyo' });
     if (req.user.rol === 'recepcionista' && s.numero_id !== req.user.numero_id) return res.status(403).json({ error: 'Ese servicio no es de tu sucursal' });
     const motivo = String((req.body && req.body.motivo) || '').trim().slice(0, 200);
+    if (!motivo) return res.status(400).json({ error: 'Escribe el motivo para poder anularlo' });
     await new Promise((resolve, reject) => db.run("UPDATE servicios SET anulado=1, sheet_estado='pendiente', updated_at=CURRENT_TIMESTAMP WHERE id=?", [s.id], e => e ? reject(e) : resolve()));
     res.json({ ok: true, anulados: 1 });
     auditarCorte(req, { sucursal: s.sucursal, numero_id: s.numero_id, accion: 'anular', entidad: 'servicio', entidad_id: s.id, riesgo: 2, antes: _svFoto(s),
       resumen: `Anuló servicio de ${_audPrim(s.tecnica_nombre)}: ${s.servicio || s.tipo_servicio || ''} ${_audM(s.precio)} del ${String(s.fecha).slice(0, 10)}` + (motivo ? ` · motivo: ${motivo}` : ' · sin motivo') });
     programarSyncCorte();
+    avisarGerenteCambioServicio(req, s, null, motivo).catch(e => console.error('[AVISO GERENTE]', e.message));
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
+
+// v1.26: la recepcion corrige un servicio ya registrado (servicio, tipo, tecnica, precio, forma de pago, propinas, material...).
+// La comision se vuelve a calcular. Pide motivo, queda en la bitacora con riesgo alto y le avisa a la gerente por WhatsApp.
+app.post('/api/servicios/:id/editar', auth, requireRole('recepcionista', 'admin'), async (req, res) => {
+  try {
+    const s = await new Promise(r => db.get('SELECT * FROM servicios WHERE id=?', [req.params.id], (e, x) => r(x)));
+    if (!s || s.anulado) return res.status(404).json({ error: 'Ese servicio ya no existe o está anulado' });
+    if (req.user.rol === 'recepcionista' && s.numero_id !== req.user.numero_id) return res.status(403).json({ error: 'Ese servicio no es de tu sucursal' });
+    const b = req.body || {};
+    const motivo = String(b.motivo || '').trim().slice(0, 200);
+    if (!motivo) return res.status(400).json({ error: 'Escribe el motivo del cambio' });
+    const precio = nz(b.precio);
+    if (precio <= 0) return res.status(400).json({ error: 'Pon el precio cobrado' });
+    const servicio = String(b.servicio || '').trim().slice(0, 80);
+    if (!servicio) return res.status(400).json({ error: 'Escribe el servicio' });
+    const pagos = { pago_efectivo: nz(b.pago_efectivo), pago_tarjeta: nz(b.pago_tarjeta), pago_transfer: nz(b.pago_transfer), pago_anticipo: nz(b.pago_anticipo) };
+    const suma = Math.round((pagos.pago_efectivo + pagos.pago_tarjeta + pagos.pago_transfer + pagos.pago_anticipo) * 100) / 100;
+    if (Math.abs(suma - precio) >= 0.01) return res.status(400).json({ error: `Los pagos suman ${_audM(suma)} y el precio es ${_audM(precio)}` });
+    let tecnica_id = s.tecnica_id, tecnica_nombre = s.tecnica_nombre;
+    if (b.tecnica_id && Number(b.tecnica_id) !== s.tecnica_id) {
+      const u = await colaboradorDelNumero(Number(b.tecnica_id), s.numero_id, s.sucursal);
+      if (!u) return res.status(403).json({ error: 'Esa técnica no es de esta sucursal' });
+      tecnica_id = u.id; tecnica_nombre = u.nombre;
+    }
+    let fecha = s.fecha;
+    if (b.fecha && /^\d{4}-\d{2}-\d{2}$/.test(b.fecha) && b.fecha !== String(s.fecha).slice(0, 10)) {
+      if (b.fecha > hoyMX()) return res.status(400).json({ error: 'No se pueden poner fechas futuras' });
+      fecha = b.fecha + ' ' + (String(s.fecha).slice(11, 19) || '12:00:00');
+    }
+    const tipo_servicio = String(b.tipo_servicio || s.tipo_servicio || '').slice(0, 40) || null;
+    const tasa = await tasaComision(tipo_servicio, s.sucursal, servicio);
+    const comision = comisionServicio(precio, tasa);
+    const nuevo = { ...s, tecnica_id, tecnica_nombre, fecha, tipo_servicio, servicio, precio, ...pagos,
+      propina_tarjeta: nz(b.propina_tarjeta), propina_transfer: nz(b.propina_transfer),
+      cliente: b.cliente !== undefined ? (String(b.cliente || '').trim().slice(0, 120) || null) : s.cliente,
+      pigmento: b.pigmento !== undefined ? (b.pigmento || null) : s.pigmento, cartuchos: b.cartuchos !== undefined ? (b.cartuchos || null) : s.cartuchos,
+      observaciones: b.observaciones !== undefined ? (String(b.observaciones || '').trim().slice(0, 300) || null) : s.observaciones,
+      comision, comision_tasa: tasa };
+    const campos = ['tecnica_id', 'tecnica_nombre', 'fecha', 'tipo_servicio', 'servicio', 'precio', 'pago_efectivo', 'pago_tarjeta', 'pago_transfer', 'pago_anticipo',
+      'propina_tarjeta', 'propina_transfer', 'cliente', 'pigmento', 'cartuchos', 'observaciones', 'comision', 'comision_tasa'];
+    await new Promise((resolve, reject) => db.run(`UPDATE servicios SET ${campos.map(c => c + '=?').join(', ')}, sheet_estado='pendiente', updated_at=CURRENT_TIMESTAMP WHERE id=?`,
+      [...campos.map(c => nuevo[c]), s.id], e => e ? reject(e) : resolve()));
+    res.json({ ok: true, id: s.id, comision, tasa });
+    const cambios = _svCambios(s, nuevo);
+    const cerrada = await new Promise(r => db.get('SELECT 1 FROM corte_cierres WHERE numero_id=? AND fecha IN (?,?)', [s.numero_id, String(s.fecha).slice(0, 10), String(fecha).slice(0, 10)], (e, x) => r(!!x)));
+    auditarCorte(req, { sucursal: s.sucursal, numero_id: s.numero_id, accion: 'editar', entidad: 'servicio', entidad_id: s.id, riesgo: 2,
+      antes: { ..._svFoto(s), comision: nz(s.comision) }, despues: { ..._svFoto(nuevo), comision },
+      resumen: `Corrigió servicio de ${_audPrim(s.tecnica_nombre)} del ${String(s.fecha).slice(0, 10)}: ${cambios.join(' · ') || 'sin cambios'}` +
+        (cerrada ? ' · la caja de ese día ya estaba cerrada' : '') + ` · motivo: ${motivo}` });
+    programarSyncCorte();
+    avisarGerenteCambioServicio(req, s, nuevo, motivo, cerrada).catch(e => console.error('[AVISO GERENTE]', e.message));
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+// Lista de lo que cambio entre dos versiones de un servicio, en palabras
+function _svCambios(a, b) {
+  const out = [], m = v => _audM(v);
+  const txt = (k, et) => { if (String(a[k] || '') !== String(b[k] || '')) out.push(`${et}: ${a[k] || '—'} → ${b[k] || '—'}`); };
+  txt('servicio', 'servicio'); txt('tipo_servicio', 'tipo');
+  if (a.tecnica_id !== b.tecnica_id) out.push(`técnica: ${_audPrim(a.tecnica_nombre)} → ${_audPrim(b.tecnica_nombre)}`);
+  if (String(a.fecha).slice(0, 10) !== String(b.fecha).slice(0, 10)) out.push(`fecha: ${String(a.fecha).slice(0, 10)} → ${String(b.fecha).slice(0, 10)}`);
+  if (Math.abs(nz(a.precio) - nz(b.precio)) >= 0.01) out.push(`precio: ${m(a.precio)} → ${m(b.precio)}`);
+  if (_svPagoTxt(a) !== _svPagoTxt(b)) out.push(`pago: ${_svPagoTxt(a) || '—'} → ${_svPagoTxt(b) || '—'}`);
+  const pr = x => nz(x.propina_tarjeta) + nz(x.propina_transfer);
+  if (Math.abs(pr(a) - pr(b)) >= 0.01) out.push(`propina: ${m(pr(a))} → ${m(pr(b))}`);
+  txt('cliente', 'clienta'); txt('pigmento', 'pigmento'); txt('cartuchos', 'cartuchos');
+  if (Math.abs(nz(a.comision) - nz(b.comision)) >= 0.01) out.push(`comisión: ${m(a.comision)} → ${m(b.comision)}`);
+  return out;
+}
+// Aviso por WhatsApp a la(s) gerente(s) de la sucursal cuando recepcion corrige o anula un servicio.
+// Sale del numero de la sucursal como texto: Meta solo lo entrega si la gerente le escribio a ese numero en las ultimas 24 h.
+// Pase lo que pase, el cambio queda en "🧾 Auditoría de cortes" del panel de gerente (riesgo alto).
+async function avisarGerenteCambioServicio(req, antes, despues, motivo, cerrada) {
+  const gerentes = await new Promise(r => db.all("SELECT id, nombre, telefono FROM usuarios WHERE rol='supervisor' AND (numero_id=? OR sucursal=?) AND COALESCE(telefono,'')<>''",
+    [antes.numero_id, antes.sucursal], (e, x) => r(x || [])));
+  if (!gerentes.length) { console.log('[AVISO GERENTE] sin gerente con teléfono para', antes.sucursal); return; }
+  const num = await new Promise(r => db.get('SELECT phone_number_id, token FROM numeros WHERE phone_number_id=?', [antes.numero_id], (e, x) => r(x)));
+  if (!num || !num.token) { console.log('[AVISO GERENTE] sin token del número', antes.numero_id); return; }
+  const quien = req.user.nombre || 'Recepción';
+  const svTxt = x => `${x.servicio || x.tipo_servicio || 'servicio'} ${_audM(x.precio)} (${_svPagoTxt(x) || 'sin pago'})`;
+  const cab = `${_audPrim(antes.tecnica_nombre)} · ${String(antes.fecha).slice(0, 10)}` + (antes.cliente ? ` · clienta ${antes.cliente}` : '');
+  const cuerpo = despues
+    ? `✏️ *Se corrigió un servicio del corte*\n\n🏠 ${antes.sucursal}\n👤 Lo cambió: ${quien}\n💅 ${cab}\n\n*Antes:* ${svTxt(antes)} · comisión ${_audM(antes.comision)}\n*Ahora:* ${svTxt(despues)} · comisión ${_audM(despues.comision)}\n\n📝 Motivo: ${motivo}` +
+      (cerrada ? '\n\n⚠️ La caja de ese día ya estaba cerrada.' : '')
+    : `🗑️ *Se anuló un servicio del corte*\n\n🏠 ${antes.sucursal}\n👤 Lo anuló: ${quien}\n💅 ${cab}\n*Servicio:* ${svTxt(antes)} · comisión ${_audM(antes.comision)}\n\n📝 Motivo: ${motivo}`;
+  const mensaje = cuerpo + '\n\nLo ves completo en tu panel → 🧾 Auditoría de cortes.';
+  for (const g of gerentes) {
+    const r = await enviarMensajeWhatsApp(num.phone_number_id, num.token, g.telefono, mensaje);
+    console.log(`[AVISO GERENTE] ${antes.sucursal} -> ${g.nombre}: ${r.ok ? 'enviado' : 'no llegó ' + JSON.stringify((r.data && r.data.error && r.data.error.message) || r.error || '')}`);
+  }
+}
 
 // Mi corte (tecnica): sus servicios del periodo + comisiones, propinas, sueldo, bonos y subtotal a cobrar.
 app.get('/api/corte/mi-corte', auth, requireRole('tecnica', 'recepcionista', 'admin', 'supervisor'), async (req, res) => {
@@ -4139,6 +4249,17 @@ app.post('/api/asistencias', auth, requireRole('tecnica', 'recepcionista', 'admi
   if (!event_id) return res.status(400).json({ error: 'event_id requerido' });
   const sucursal = (req.user.rol === 'tecnica' || req.user.rol === 'recepcionista')
     ? req.user.sucursal : (req.body.sucursal || null);
+  // v1.26: si el cobro de esta cita ya quedo en el corte, la tecnica solo lo puede cambiar el mismo dia y antes de que
+  // recepcion cierre la caja. Despues, cualquier correccion la hace recepcion (y le llega aviso a la gerente).
+  if (req.user.rol === 'tecnica') {
+    const previo = await new Promise(r => db.get(`SELECT fecha, numero_id FROM servicios WHERE anulado=0 AND ${_sqlCitaYExtras} ORDER BY id LIMIT 1`, _paramsCitaYExtras(event_id), (e, x) => r(x)));
+    if (previo) {
+      const dia = String(previo.fecha).slice(0, 10);
+      const cerrada = await new Promise(r => db.get('SELECT 1 FROM corte_cierres WHERE numero_id=? AND fecha=?', [previo.numero_id, dia], (e, x) => r(!!x)));
+      if (dia < hoyMX() || cerrada)
+        return res.status(403).json({ error: 'Este cobro ya quedó en el corte' + (cerrada ? ' y la caja ya se cerró' : ' de un día anterior') + '. Si hay que corregir algo, pídeselo a recepción.' });
+    }
+  }
   // Estado vacio = des-marcar (borrar la fila) + anular el servicio ligado (sale del corte)
   if (!estado) {
     await auditarAnulacionPalomeo(req, event_id, 'Desmarcó "Vino" de la cita');

@@ -273,7 +273,8 @@
       <option>Microblading</option><option>Microshading</option><option>Efecto Polvo</option>
       <option>Latin Brows</option><option>Delineado</option><option>Eye Liner</option>
       <option>Pestañas Mink</option><option>Pestañas Volumen</option><option>Pestañas Híbrida</option>
-      <option>Retoque Microshading</option><option>Retoque Latin Brows</option><option>Retoque</option>
+      <option>Retoque Microblading</option><option>Retoque Microshading</option><option>Retoque Efecto Polvo</option>
+      <option>Retoque Latin Brows</option><option>Retoque</option>
       <option>Pomada</option><option>Remoción láser</option>
     </datalist>
     <div class="semana-nav">
@@ -345,6 +346,9 @@
     <!-- Material usado (mismas opciones que el Google Form, para medir consumo) -->
     <div class="cf-row">
       <div class="cf-field"><label>Pigmento utilizado *</label><select id="cb_pigmento" class="cf-input"></select></div>
+      <div class="cf-field"><label>2.º pigmento (si usaste otro)</label><select id="cb_pigmento2" class="cf-input"></select></div>
+    </div>
+    <div class="cf-row">
       <div class="cf-field"><label>Cartuchos utilizados</label><select id="cb_cartuchos" class="cf-input"></select></div>
     </div>
     <!-- v1.23: otro servicio en la misma cita (eyeliner, baby lips...): mismo formulario, entra al corte con su comisión -->
@@ -611,10 +615,17 @@ async function marcarAsistencia(eventId, estado) {
 const PIGMENTOS = ['NO APLICA', 'Negro', 'Negro / Orange', 'light chocolat', 'Chocolat', 'light chocolat / Chocolat', 'Tobacco', 'Light tobacco',
   'Light tobacco / tobacco', 'Taupe', 'Dark brown', 'Mocha', 'Ochre', 'Pumkin', 'Pecan Pie', 'Peach red', 'Red', 'Orange', 'Sand', 'Baby Pink',
   'Porcelaine', 'Papaya', 'Strawberry', 'Flying pig pink', 'Sailor jerry red'];
+const PIGMENTOS2 = PIGMENTOS.filter(p => p !== 'NO APLICA');
+// v1.27: hasta 2 pigmentos por servicio; se guardan juntos como en el Form ("Chocolat / Ochre")
+function juntarPigmentos(p1, p2){
+  const na = x => !x || /^no aplica$/i.test(x);
+  if (na(p2) || p2 === p1) return p1; if (na(p1)) return p2; return p1 + ' / ' + p2;
+}
 const CARTUCHOS = ['1 punta #1', '1 punta #3', '2 puntas #1', '2 puntas #3', '1 Punta # 1 y 1 Punta # 3', 'NO APLICA'];
 function llenarMaterialCobro(){
   const op = (arr, ph) => '<option value="">' + ph + '</option>' + arr.map(v => '<option>' + v + '</option>').join('');
   document.getElementById('cb_pigmento').innerHTML = op(PIGMENTOS, '— Elige el pigmento —');
+  document.getElementById('cb_pigmento2').innerHTML = op(PIGMENTOS2, '— Ninguno —');
   document.getElementById('cb_cartuchos').innerHTML = op(CARTUCHOS, '— Elige —');
 }
 function toggleMixtoCobro(){ document.getElementById('cb_mixto').style.display = document.getElementById('cb_metodo').value === 'Mixto' ? 'flex' : 'none'; }
@@ -631,7 +642,7 @@ function abrirCobroModal(eventId, info){
   g('cb_propina_metodo').value = 'Tarjeta';
   ['cb_efectivo','cb_tarjeta','cb_transfer','cb_anticipo'].forEach(id => g(id).value = '');
   if (!g('cb_pigmento').options.length) llenarMaterialCobro();
-  g('cb_pigmento').value = ''; g('cb_cartuchos').value = '';
+  g('cb_pigmento').value = ''; g('cb_pigmento2').value = ''; g('cb_cartuchos').value = '';
   g('cb_extras').innerHTML = '';
   g('cb_servicios').innerHTML = '';
   toggleMixtoCobro();
@@ -660,7 +671,8 @@ function agregarServicioCobro(){
     '<div class="cf-row"><div class="cf-field"><label>Propina $</label><input class="cf-input s-propina" type="number" inputmode="decimal" placeholder="0"></div>' +
     '<div class="cf-field"><label>Propina por</label><select class="cf-input s-propmet"><option value="Tarjeta">Tarjeta</option><option value="Transferencia">Transferencia</option></select></div></div>' +
     '<div class="cf-row"><div class="cf-field"><label>Pigmento utilizado *</label><select class="cf-input s-pigmento">' + op(PIGMENTOS, '— Elige el pigmento —') + '</select></div>' +
-    '<div class="cf-field"><label>Cartuchos utilizados</label><select class="cf-input s-cartuchos">' + op(CARTUCHOS, '— Elige —') + '</select></div></div>';
+    '<div class="cf-field"><label>2.º pigmento (si usaste otro)</label><select class="cf-input s-pigmento2">' + op(PIGMENTOS2, '— Ninguno —') + '</select></div></div>' +
+    '<div class="cf-row"><div class="cf-field"><label>Cartuchos utilizados</label><select class="cf-input s-cartuchos">' + op(CARTUCHOS, '— Elige —') + '</select></div></div>';
   cont.appendChild(b);
   numerarServiciosCobro();
   b.querySelector('.s-servicio').focus();
@@ -683,7 +695,7 @@ function leerServiciosCobro(){
     const prop = n('.s-propina'), propMet = q('.s-propmet').value;
     lista.push({ tipo_servicio: q('.s-tipo').value, servicio: servicio || null, precio, ...pago,
       propina_tarjeta: propMet === 'Tarjeta' ? prop : 0, propina_transfer: propMet === 'Transferencia' ? prop : 0,
-      pigmento: q('.s-pigmento').value, cartuchos: q('.s-cartuchos').value || null });
+      pigmento: juntarPigmentos(q('.s-pigmento').value, q('.s-pigmento2').value), cartuchos: q('.s-cartuchos').value || null });
   }
   return { servicios: lista };
 }
@@ -735,7 +747,7 @@ async function guardarCobro(){
     event_id: g('cb_event').value, fecha: g('cb_fecha').value || null, hora: '', estado: 'asistio',
     cliente: g('cb_cliente').value.trim() || null, tipo_servicio: g('cb_tipo').value, servicio: g('cb_servicio').value.trim() || null,
     precio, ...pago, propina_tarjeta: propMet === 'Tarjeta' ? prop : 0, propina_transfer: propMet === 'Transferencia' ? prop : 0,
-    pigmento: g('cb_pigmento').value, cartuchos: g('cb_cartuchos').value || null,
+    pigmento: juntarPigmentos(g('cb_pigmento').value, g('cb_pigmento2').value), cartuchos: g('cb_cartuchos').value || null,
     extras: ex.extras, servicios_extra: sv.servicios
   };
   const btn = g('cb_btn'); btn.disabled = true; btn.textContent = 'Guardando...';

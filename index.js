@@ -377,8 +377,14 @@ function tasaComision(tipoServicio, sucursal, servicio) {
       const parecida = rows.filter(r => { const k = reglaServ(r); return ns && k && k.length >= 5 && !ns.includes(' ') && _lev(ns, k) === 1; }).sort(deSuc);
       const prefijo = rows.filter(r => { const k = reglaServ(r); return ns && k && ns.startsWith(k + ' '); })
         .sort((a, b) => (b.tipo_servicio.length - a.tipo_servicio.length) || deSuc(a, b));
+      // v1.27: productos sin comision (pomada): basta con que una palabra lo diga ("2 pomadas", "venta pomada", "Pomadas"),
+      // salvo que en la misma linea venga un servicio de verdad ("Microblading y pomada" sigue comisionando como micro)
+      const palabras = ns ? ns.split(/[^a-z0-9ñ]+/).filter(Boolean) : [];
+      const conServicio = /(blading|shading|polvo|latin|brows|delinead|liner|pesta|mink|volumen|hibrid|retoque|remocion|labio|lips|lifting|laminad|perfilad|depilac|tatuaj)/.test(ns);
+      const producto = conServicio ? [] : rows.filter(r => { const k = reglaServ(r); return k && Number(r.tasa) === 0 && !k.includes(' ') &&
+        palabras.some(w => w === k || w === k + 's' || (k.length >= 5 && w.length >= 4 && _lev(w, k) <= 1)); }).sort(deSuc);
       const tipo = rows.filter(r => r.tipo_servicio === (tipoServicio || '')).sort(deSuc);
-      const r = exacta[0] || parecida[0] || prefijo[0] || tipo[0];
+      const r = exacta[0] || parecida[0] || producto[0] || prefijo[0] || tipo[0];
       resolve(r ? Number(r.tasa) : 0);
     });
   });
@@ -2303,11 +2309,11 @@ app.post('/api/servicios', auth, requireRole('tecnica', 'recepcionista', 'admin'
     let sucursal = (req.user.rol === 'tecnica' || req.user.rol === 'recepcionista') ? (req.user.sucursal || null) : (b.sucursal || req.user.sucursal || null);
     if (!sucursal && numero_id) { const n = await new Promise(r => db.get('SELECT sucursal FROM numeros WHERE phone_number_id=?', [numero_id], (e, x) => r(x))); sucursal = n && n.sucursal; }
     if (!b.servicio && !b.tipo_servicio) return res.status(400).json({ error: 'Falta el servicio' });
-    if (req.user.rol === 'recepcionista') {
-      // La recepcionista captura a nombre de una colaboradora de SU sucursal y no a futuro
+    if (req.user.rol === 'recepcionista' || req.user.rol === 'supervisor') {
+      // Recepcion (y desde v1.27 la gerente) captura a nombre de una colaboradora de esa sucursal y no a futuro
       if (!tecnica_id) return res.status(400).json({ error: 'Elige la técnica que hizo el servicio' });
       const u = await colaboradorDelNumero(tecnica_id, numero_id, sucursal);
-      if (!u) return res.status(403).json({ error: 'Esa técnica no es de tu sucursal' });
+      if (!u) return res.status(403).json({ error: req.user.rol === 'supervisor' ? 'Esa técnica no es de esta sucursal' : 'Esa técnica no es de tu sucursal' });
       tecnica_nombre = u.nombre;
       if (b.fecha && String(b.fecha).slice(0, 10) > hoyMX()) return res.status(400).json({ error: 'No se pueden registrar servicios con fecha futura' });
     }
@@ -2354,7 +2360,7 @@ app.get('/api/servicios', auth, (req, res) => {
 
 // Anular un servicio (la tecnica solo puede anular los suyos)
 // v1.26: solo la recepcion (y admin) cambia o anula servicios ya registrados; cada cambio le llega a la gerente.
-app.post('/api/servicios/:id/anular', auth, requireRole('recepcionista', 'admin'), async (req, res) => {
+app.post('/api/servicios/:id/anular', auth, requireRole('recepcionista', 'admin', 'supervisor'), async (req, res) => {
   try {
     const s = await new Promise(r => db.get('SELECT * FROM servicios WHERE id=?', [req.params.id], (e, x) => r(x)));
     if (!s || s.anulado) return res.json({ ok: true, anulados: 0 });
@@ -2372,7 +2378,7 @@ app.post('/api/servicios/:id/anular', auth, requireRole('recepcionista', 'admin'
 
 // v1.26: la recepcion corrige un servicio ya registrado (servicio, tipo, tecnica, precio, forma de pago, propinas, material...).
 // La comision se vuelve a calcular. Pide motivo, queda en la bitacora con riesgo alto y le avisa a la gerente por WhatsApp.
-app.post('/api/servicios/:id/editar', auth, requireRole('recepcionista', 'admin'), async (req, res) => {
+app.post('/api/servicios/:id/editar', auth, requireRole('recepcionista', 'admin', 'supervisor'), async (req, res) => {
   try {
     const s = await new Promise(r => db.get('SELECT * FROM servicios WHERE id=?', [req.params.id], (e, x) => r(x)));
     if (!s || s.anulado) return res.status(404).json({ error: 'Ese servicio ya no existe o está anulado' });
@@ -2441,9 +2447,9 @@ function _svCambios(a, b) {
 // Sale del numero de la sucursal como texto: Meta solo lo entrega si la gerente le escribio a ese numero en las ultimas 24 h.
 // Pase lo que pase, el cambio queda en "🧾 Auditoría de cortes" del panel de gerente (riesgo alto).
 async function avisarGerenteCambioServicio(req, antes, despues, motivo, cerrada) {
-  const gerentes = await new Promise(r => db.all("SELECT id, nombre, telefono FROM usuarios WHERE rol='supervisor' AND (numero_id=? OR sucursal=?) AND COALESCE(telefono,'')<>''",
-    [antes.numero_id, antes.sucursal], (e, x) => r(x || [])));
-  if (!gerentes.length) { console.log('[AVISO GERENTE] sin gerente con teléfono para', antes.sucursal); return; }
+  const gerentes = await new Promise(r => db.all("SELECT id, nombre, telefono FROM usuarios WHERE rol='supervisor' AND (numero_id=? OR sucursal=?) AND COALESCE(telefono,'')<>'' AND id<>?",
+    [antes.numero_id, antes.sucursal, req.user.id], (e, x) => r(x || [])));
+  if (!gerentes.length) { console.log('[AVISO GERENTE] sin otra gerente con teléfono para', antes.sucursal, '(lo hizo', req.user.nombre + ')'); return; }
   const num = await new Promise(r => db.get('SELECT phone_number_id, token FROM numeros WHERE phone_number_id=?', [antes.numero_id], (e, x) => r(x)));
   if (!num || !num.token) { console.log('[AVISO GERENTE] sin token del número', antes.numero_id); return; }
   const quien = req.user.nombre || 'Recepción';

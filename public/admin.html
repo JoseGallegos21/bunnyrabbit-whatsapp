@@ -10,6 +10,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png">
+<script src="/sesion.js"></script>
 <script src="/pwa.js" defer></script>
 <title>Admin — WhatsApp Sistema</title>
 <style>
@@ -825,7 +826,7 @@ function restaurarSesionAdmin(){
   if(usuario.rol!=='admin'&&usuario.rol!=='supervisor') return;
   token=t;
   // Validar el token: si caducó (24h) volvemos al login
-  fetch('/api/numeros',{headers:{Authorization:'Bearer '+token}})
+  fetch('/api/numeros',{headers:{Authorization:'Bearer '+token,'X-Solo-Verificar':'1'}})
   .then(function(r){
     if(r.status===401){ limpiarSesionAdmin(); return; }
     aplicarSesionAdmin(usuario);
@@ -851,7 +852,7 @@ document.getElementById('btnLogin').addEventListener('click',function(){
 });
 
 function cargarNumerosEnSelectSucursal(){
-  fetch('/api/numeros',{headers:{Authorization:'Bearer '+token}})
+  fetch('/api/numeros',{headers:{Authorization:'Bearer '+token,'X-Solo-Verificar':'1'}})
   .then(function(r){return r.json()})
   .then(function(d){
     var sel = document.getElementById('suc_phone');
@@ -1677,7 +1678,7 @@ function eliminarPlantillaData(btn){ eliminarPlantilla(btn.dataset.pid); }
 function editarPlantillaData(btn){ editarPlantilla(btn.dataset.pid, btn.dataset.pn, btn.dataset.pc, btn.dataset.pco); }
 
 function cargarNumerosEnSelectores(){
-  fetch('/api/numeros',{headers:{Authorization:'Bearer '+token}})
+  fetch('/api/numeros',{headers:{Authorization:'Bearer '+token,'X-Solo-Verificar':'1'}})
   .then(function(r){return r.json()})
   .then(function(d){
     var opts='<option value="">Todos los números</option>';
@@ -1724,7 +1725,7 @@ function cargarNumerosEnSelectores(){
 }
 
 function cargarNumeros(){
-  fetch('/api/numeros',{headers:{Authorization:'Bearer '+token}})
+  fetch('/api/numeros',{headers:{Authorization:'Bearer '+token,'X-Solo-Verificar':'1'}})
   .then(function(r){return r.json()})
   .then(function(d){
     numeros=d;

@@ -10,6 +10,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png">
+<script src="/sesion.js"></script>
 <script src="/pwa.js" defer></script>
 <style>/*!
  * Tabler Icons 3.11.0 by tabler - https://tabler.io
@@ -1202,7 +1203,7 @@ function npSeleccionarBib(el){
 }
 
 function cargarPlantillasPanel(){
-  fetch('/api/plantillas',{headers:{Authorization:'Bearer '+token}})
+  fetch('/api/plantillas',{headers:{Authorization:'Bearer '+token,'X-Solo-Verificar':'1'}})
   .then(function(r){return r.json()})
   .then(function(d){
     var tbody = document.getElementById('np_tablaPlantillas');
@@ -2637,7 +2638,7 @@ function _plantillaBotones(p){
 }
 
 function cargarPlantillasPanel(){
-  fetch('/api/plantillas',{headers:{Authorization:'Bearer '+token}})
+  fetch('/api/plantillas',{headers:{Authorization:'Bearer '+token,'X-Solo-Verificar':'1'}})
   .then(function(r){return r.json()})
   .then(function(d){
     d = d || [];
@@ -2729,7 +2730,7 @@ var _difPlantillas = [];
 function cargarPlantillasDifusion(){
   var sel = document.getElementById('dif_plantilla');
   if(!sel) return;
-  fetch('/api/plantillas',{headers:{Authorization:'Bearer '+token}})
+  fetch('/api/plantillas',{headers:{Authorization:'Bearer '+token,'X-Solo-Verificar':'1'}})
   .then(function(r){return r.json()})
   .then(function(d){
     _difPlantillas = (d||[]).filter(function(p){ return p.estado_meta==='aprobada'; });
@@ -2952,7 +2953,7 @@ function restaurarSesion(){
   try { usuario = JSON.parse(u); } catch(err){ limpiarSesion(); return; }
   token = t;
   // Validar contra el servidor: si el token caducó (24h) volvemos al login
-  fetch('/api/plantillas',{headers:{Authorization:'Bearer '+token}})
+  fetch('/api/plantillas',{headers:{Authorization:'Bearer '+token,'X-Solo-Verificar':'1'}})
   .then(function(r){
     if(r.status === 401){ limpiarSesion(); return; }
     aplicarSesion();

@@ -579,7 +579,15 @@ function _tocarUltimoVisto(id) {
 const auth = (req, res, next) => {
   const token = req.headers.authorization?.split(' ')[1];
   if (!token) return res.status(401).json({ error: 'No autorizado' });
-  try { req.user = jwt.verify(token, process.env.JWT_SECRET); _tocarUltimoVisto(req.user.id); next(); } catch { res.status(401).json({ error: 'Token inválido' }); }
+  try { req.user = jwt.verify(token, process.env.JWT_SECRET); } catch { return res.status(401).json({ error: 'Token inválido' }); }
+  _tocarUltimoVisto(req.user.id);
+  // Renovación: mientras la usen, la sesión no se cae. Si el token ya tiene más de 1 h, va uno nuevo de 24 h
+  // en X-Token-Nuevo (public/sesion.js lo guarda). Quien no abre la app en 24 h sí vuelve a entrar.
+  if (req.user.iat && Date.now() / 1000 - req.user.iat > 3600) {
+    const { id, rol, numero_id, sucursal, nombre } = req.user;
+    res.set('X-Token-Nuevo', jwt.sign({ id, rol, numero_id, sucursal, nombre }, process.env.JWT_SECRET, { expiresIn: '24h' }));
+  }
+  next();
 };
 
 app.post('/api/upload', auth, upload.single('imagen'), (req, res) => {

@@ -328,7 +328,7 @@
         <select id="cb_metodo" class="cf-input" onchange="toggleMixtoCobro()">
           <option value="Efectivo">Efectivo</option><option value="Tarjeta">Tarjeta</option>
           <option value="Transferencia">Transferencia</option><option value="Anticipo">Anticipo</option>
-          <option value="Mixto">Mixto (dividir)</option>
+          <option value="Mixto">Mixto o con anticipo (dividir)</option>
         </select>
       </div>
     </div>
@@ -672,7 +672,7 @@ function agregarServicioCobro(){
     '<div class="cf-field"><label>Servicio</label><input class="cf-input s-servicio" list="sv_servicios" placeholder="Ej: Eyeliner, Baby lips"></div></div>' +
     '<div class="cf-row"><div class="cf-field"><label>Precio cobrado $</label><input class="cf-input s-precio" type="number" inputmode="decimal" placeholder="0"></div>' +
     '<div class="cf-field"><label>¿Cómo pagó?</label><select class="cf-input s-metodo" onchange="this.closest(\'.cb-svc\').querySelector(\'.s-mixto\').style.display=this.value===\'Mixto\'?\'flex\':\'none\'">' +
-      '<option value="Efectivo">Efectivo</option><option value="Tarjeta">Tarjeta</option><option value="Transferencia">Transferencia</option><option value="Anticipo">Anticipo</option><option value="Mixto">Mixto (dividir)</option></select></div></div>' +
+      '<option value="Efectivo">Efectivo</option><option value="Tarjeta">Tarjeta</option><option value="Transferencia">Transferencia</option><option value="Anticipo">Anticipo</option><option value="Mixto">Mixto o con anticipo (dividir)</option></select></div></div>' +
     '<div class="cf-row s-mixto" style="display:none">' +
       '<div class="cf-field"><label>Efectivo $</label><input class="cf-input s-efectivo" type="number" placeholder="0"></div>' +
       '<div class="cf-field"><label>Tarjeta $</label><input class="cf-input s-tarjeta" type="number" placeholder="0"></div>' +

@@ -2082,8 +2082,9 @@ function corteCargar(){
       sv.map(function(s){
         var porRecepcion = !s.event_id && s.creado_por && s.creado_por!==s.tecnica_id;
         var mat = [s.pigmento, s.cartuchos].filter(function(x){ return x && !/^no aplica$/i.test(x); }).join(' · ');
+        var afTxt = [[s.af_tarjeta,'tarjeta'],[s.af_transfer,'transferencia']].filter(function(x){ return Number(x[0])>0; }).map(function(x){ return 'Dejó anticipo próxima cita '+cxMoney(x[0])+' ('+x[1]+')'; }).join(' · ');
         return '<tr><td>'+cxEsc((s.fecha||'').slice(11,16))+'</td><td>'+cxEsc(cxPrim(s.tecnica_nombre))+(porRecepcion?'<span class="cx-tag" title="Lo registró la recepción">recepción</span>':'')+'</td><td>'+cxEsc(s.cliente||'—')+'</td>'+
-          '<td>'+cxEsc(s.servicio||s.tipo_servicio||'')+(mat?'<div style="font-size:11px;color:#8696a0">'+cxEsc(mat)+'</div>':'')+'</td><td class="n">'+cxMoney(s.precio)+'</td><td class="n">'+cxCero(s.pago_efectivo)+'</td><td class="n">'+cxCero(s.pago_tarjeta)+'</td><td class="n">'+cxCero(s.pago_transfer)+'</td><td class="n">'+cxCero(s.pago_anticipo)+'</td><td class="n">'+cxCero((s.propina_tarjeta||0)+(s.propina_transfer||0))+'</td>'+
+          '<td>'+cxEsc(s.servicio||s.tipo_servicio||'')+(mat?'<div style="font-size:11px;color:#8696a0">'+cxEsc(mat)+'</div>':'')+(afTxt?'<div style="font-size:11px;color:#c084fc">'+cxEsc(afTxt)+'</div>':'')+'</td><td class="n">'+cxMoney(s.precio)+'</td><td class="n">'+cxCero(s.pago_efectivo)+'</td><td class="n">'+cxCero(s.pago_tarjeta)+'</td><td class="n">'+cxCero(s.pago_transfer)+'</td><td class="n">'+cxCero(s.pago_anticipo)+'</td><td class="n">'+cxCero((s.propina_tarjeta||0)+(s.propina_transfer||0))+'</td>'+
           cxSvBotones(s.id)+'</tr>'; }).join('')+
       '</tbody></table>' : '<p style="color:#999;font-size:13px;margin:0">Aún no hay servicios este día. Se llenan cuando la técnica palomea “Vino”, o regístralos tú con el botón de arriba.</p>';
     var pt=d.por_tecnica;

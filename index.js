@@ -2290,11 +2290,14 @@ function _svFoto(s) {
   return { fecha: s.fecha, tecnica: s.tecnica_nombre, cliente: s.cliente, tipo: s.tipo_servicio, servicio: s.servicio, precio: nz(s.precio),
     efectivo: nz(s.pago_efectivo), tarjeta: nz(s.pago_tarjeta), transferencia: nz(s.pago_transfer), anticipo: nz(s.pago_anticipo),
     propina_tarjeta: nz(s.propina_tarjeta), propina_transfer: nz(s.propina_transfer), pigmento: s.pigmento || null, cartuchos: s.cartuchos || null,
+    anticipo_futuro_tarjeta: nz(s.af_tarjeta), anticipo_futuro_transfer: nz(s.af_transfer),
     anulado: !!s.anulado };
 }
 function _svPagoTxt(s) {
   const p = [['Efectivo', s.pago_efectivo], ['Tarjeta', s.pago_tarjeta], ['Transferencia', s.pago_transfer], ['Anticipo', s.pago_anticipo]].filter(x => nz(x[1]) > 0);
-  return p.length ? p.map(x => x[0] + ' ' + _audM(x[1])).join(' + ') : 'sin pago';
+  const af = [['tarjeta', s.af_tarjeta], ['transferencia', s.af_transfer]].filter(x => nz(x[1]) > 0)
+    .map(x => 'anticipo próxima cita ' + _audM(x[1]) + ' ' + x[0]);
+  return (p.length ? p.map(x => x[0] + ' ' + _audM(x[1])).join(' + ') : 'sin pago') + (af.length ? ' · ' + af.join(' + ') : '');
 }
 // Cambio de un servicio ya registrado: riesgo alto si baja el precio o se mueve dinero de efectivo a otro metodo
 function _svRiesgoEdicion(a, b) {
@@ -4212,13 +4215,14 @@ async function upsertServicioPalomeo(eventId, b, req, ctx) {
   const servicio = b.servicio || ctx.servicio || null;
   const vals = [ctx.sucursal, numero_id, ctx.tecnicaId, tecnicaNombre, cliente, servicio, b.tipo_servicio || null,
     precio, nz(b.pago_efectivo), nz(b.pago_tarjeta), nz(b.pago_transfer), nz(b.pago_anticipo),
-    nz(b.propina_tarjeta), nz(b.propina_transfer), b.observaciones || null, b.pigmento || null, b.cartuchos || null, comision, tasa];
+    nz(b.propina_tarjeta), nz(b.propina_transfer), b.observaciones || null, b.pigmento || null, b.cartuchos || null, comision, tasa,
+    nz(b.af_tarjeta), nz(b.af_transfer)];
   const existente = await new Promise(r => db.get('SELECT * FROM servicios WHERE event_id=?', [eventId], (e, x) => r(x)));
   if (existente) {
     await new Promise((resolve, reject) => db.run(
       `UPDATE servicios SET sucursal=?, numero_id=?, tecnica_id=?, tecnica_nombre=?, cliente=?, servicio=?, tipo_servicio=?,
          precio=?, pago_efectivo=?, pago_tarjeta=?, pago_transfer=?, pago_anticipo=?, propina_tarjeta=?, propina_transfer=?,
-         observaciones=?, pigmento=?, cartuchos=?, comision=?, comision_tasa=?, anulado=0, sheet_estado='pendiente', updated_at=CURRENT_TIMESTAMP WHERE id=?`,
+         observaciones=?, pigmento=?, cartuchos=?, comision=?, comision_tasa=?, af_tarjeta=?, af_transfer=?, anulado=0, sheet_estado='pendiente', updated_at=CURRENT_TIMESTAMP WHERE id=?`,
       [...vals, existente.id], e => e ? reject(e) : resolve()));
     const nuevo = await new Promise(r => db.get('SELECT * FROM servicios WHERE id=?', [existente.id], (e, x) => r(x)));
     return { id: existente.id, comision, tasa, actualizado: true, antes: existente, despues: nuevo };
@@ -4226,8 +4230,8 @@ async function upsertServicioPalomeo(eventId, b, req, ctx) {
   const id = await new Promise((resolve, reject) => db.run(
     `INSERT INTO servicios (sucursal, numero_id, tecnica_id, tecnica_nombre, cliente, servicio, tipo_servicio,
        precio, pago_efectivo, pago_tarjeta, pago_transfer, pago_anticipo, propina_tarjeta, propina_transfer,
-       observaciones, pigmento, cartuchos, comision, comision_tasa, event_id, creado_por, fecha)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+       observaciones, pigmento, cartuchos, comision, comision_tasa, af_tarjeta, af_transfer, event_id, creado_por, fecha)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [...vals, eventId, req.user.id, ctx.fecha ? (String(ctx.fecha).length === 10 ? ctx.fecha + ' ' + ahoraMX().slice(11) : ctx.fecha) : ahoraMX()],
     function (e) { e ? reject(e) : resolve(this.lastID); }));
   const nuevo = await new Promise(r => db.get('SELECT * FROM servicios WHERE id=?', [id], (e, x) => r(x)));
@@ -4300,7 +4304,8 @@ app.post('/api/asistencias', auth, requireRole('tecnica', 'recepcionista', 'admi
       // "Vino" con cobro: crear/actualizar el servicio del corte
       let svc = null; const extrasSvc = [], serviciosSvc = [];
       try {
-        if (nz(req.body.precio) > 0) svc = await upsertServicioPalomeo(event_id, req.body, req, { sucursal, cliente, servicio, hora, fecha, tecnicaId });
+        // v1.28: también si hoy solo dejó anticipo para otra cita (precio 0 + anticipo a futuro)
+        if (nz(req.body.precio) > 0 || nz(req.body.af_tarjeta) > 0 || nz(req.body.af_transfer) > 0) svc = await upsertServicioPalomeo(event_id, req.body, req, { sucursal, cliente, servicio, hora, fecha, tecnicaId });
         // v1.22: ventas extra del mismo cobro (pomadas u otros productos). Cada una es una linea del corte, sin comision.
         // Si el cobro se vuelve a guardar, las que ya no vienen se anulan (solo si el formulario manda la lista).
         if (svc && Array.isArray(req.body.extras)) {

@@ -344,6 +344,14 @@
         <select id="cb_propina_metodo" class="cf-input"><option value="Tarjeta">Tarjeta</option><option value="Transferencia">Transferencia</option></select>
       </div>
     </div>
+    <!-- v1.28: anticipo que la clienta deja HOY para otra cita (entra al corte como «anticipo a futuro», no es venta de hoy) -->
+    <div class="cf-row">
+      <div class="cf-field"><label>Anticipo para su próxima cita $</label><input id="cb_af" type="number" inputmode="decimal" class="cf-input" placeholder="0"></div>
+      <div class="cf-field"><label>El anticipo lo pagó con</label>
+        <select id="cb_af_metodo" class="cf-input"><option value="Tarjeta">Tarjeta</option><option value="Transferencia">Transferencia</option></select>
+      </div>
+    </div>
+    <div style="font-size:12px;color:#8696a0;margin:-4px 0 10px">Solo si hoy dejó dinero para otra cita. Si hoy usó un anticipo que dejó antes, elige «Anticipo» en ¿Cómo pagó?</div>
     <!-- Material usado (mismas opciones que el Google Form, para medir consumo) -->
     <div class="cf-row">
       <div class="cf-field"><label>Pigmento utilizado *</label><select id="cb_pigmento" class="cf-input"></select></div>
@@ -641,6 +649,7 @@ function abrirCobroModal(eventId, info){
   g('cb_metodo').value = 'Efectivo';
   g('cb_propina').value = '';
   g('cb_propina_metodo').value = 'Tarjeta';
+  g('cb_af').value = ''; g('cb_af_metodo').value = 'Tarjeta';
   ['cb_efectivo','cb_tarjeta','cb_transfer','cb_anticipo'].forEach(id => g(id).value = '');
   if (!g('cb_pigmento').options.length) llenarMaterialCobro();
   g('cb_pigmento').value = ''; g('cb_pigmento2').value = ''; g('cb_cartuchos').value = '';
@@ -725,7 +734,10 @@ function leerExtrasCobro(){
 async function guardarCobro(){
   const g = id => document.getElementById(id);
   const precio = parseFloat(g('cb_precio').value) || 0;
-  if (precio <= 0) { g('cb_msg').innerHTML = '<span style="color:#e74c3c">Pon el precio cobrado</span>'; return; }
+  const af = parseFloat(g('cb_af').value) || 0, afMet = g('cb_af_metodo').value;
+  if (af < 0) { g('cb_msg').innerHTML = '<span style="color:#e74c3c">El anticipo no puede ser negativo</span>'; return; }
+  // Si hoy solo dejó anticipo (sin servicio), se puede guardar con precio 0
+  if (precio <= 0 && af <= 0) { g('cb_msg').innerHTML = '<span style="color:#e74c3c">Pon el precio cobrado (o el anticipo para su próxima cita)</span>'; return; }
   if (!g('cb_pigmento').value) { g('cb_msg').innerHTML = '<span style="color:#e74c3c">Elige el pigmento utilizado (o NO APLICA)</span>'; g('cb_pigmento').focus(); return; }
   const sv = leerServiciosCobro();
   if (sv.error) { g('cb_msg').innerHTML = '<span style="color:#e74c3c">' + sv.error + '</span>'; return; }
@@ -748,6 +760,8 @@ async function guardarCobro(){
     event_id: g('cb_event').value, fecha: g('cb_fecha').value || null, hora: '', estado: 'asistio',
     cliente: g('cb_cliente').value.trim() || null, tipo_servicio: g('cb_tipo').value, servicio: g('cb_servicio').value.trim() || null,
     precio, ...pago, propina_tarjeta: propMet === 'Tarjeta' ? prop : 0, propina_transfer: propMet === 'Transferencia' ? prop : 0,
+    af_tarjeta: afMet === 'Tarjeta' ? af : 0, af_transfer: afMet === 'Transferencia' ? af : 0,
+    observaciones: precio <= 0 ? 'Solo dejó anticipo para su próxima cita' : undefined,
     pigmento: juntarPigmentos(g('cb_pigmento').value, g('cb_pigmento2').value), cartuchos: g('cb_cartuchos').value || null,
     extras: ex.extras, servicios_extra: sv.servicios
   };

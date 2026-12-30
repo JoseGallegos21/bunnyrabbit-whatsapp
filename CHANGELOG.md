@@ -1,5 +1,10 @@
 # Changelog — BunnyRabbit
 
+## v1.29.1 — El aviso «Descargar app» baja el APK en Android (30 dic 2026)
+
+- En teléfonos Android el aviso de la app ahora dice **«Descargar app»** y baja `/descargas/BunnyRabbit.apk` (antes instalaba la versión web y solo salía cuando Chrome lo ofrecía). Al tocarlo explica el siguiente paso (abrir el archivo e Instalar) con liga a `/descargar/`. Chrome ya no muestra su propio aviso de instalar la versión web.
+- No sale dentro de la app (abierta desde el APK con `?app=1`/referrer `android-app://`, o instalada como web), ni en computadoras/tabletas. iPhone sigue con las instrucciones de «Agregar a inicio».
+
 ## v1.29.0 — App para Android (APK) descargable (30 dic 2026)
 
 ### Nuevo

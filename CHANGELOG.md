@@ -1,5 +1,16 @@
 # Changelog — BunnyRabbit
 
+## v1.29.0 — App para Android (APK) descargable (30 dic 2026)
+
+### Nuevo
+- **APK de Android** `lat.bunnyrabbit.app` v1.0.0 (Trusted Web Activity generada con Bubblewrap desde el manifest de la PWA): abre `https://bunnyrabbit.lat/?app=1` a pantalla completa, con el ícono y colores de la app; Android 7+ (minSdk 24, targetSdk 36). Las mejoras de la web llegan solas: solo hay que publicar un APK nuevo si cambia algo del contenedor (nombre, ícono, paquete).
+- **Página de descarga** `/descargar/` con instrucciones según el dispositivo (Android: descargar e instalar paso a paso; iPhone: agregar a inicio desde Safari; computadora: abrir en el teléfono), preguntas frecuentes y la huella SHA-256 del archivo. El APK se sirve en `/descargas/BunnyRabbit.apk`.
+- **`/.well-known/assetlinks.json`** (ruta propia en `index.js`, porque `express.static` ignora carpetas con punto) con la huella del certificado de firma, para que Android abra la app sin barra del navegador.
+
+### Firma
+- Llave en la PC de administración: `C:\Users\AyoTh\BunnyRabbit-Respaldos\android\` (fuera de OneDrive, con su LEEME). SHA-256 del certificado: `93:4A:CB:D2:…:A0:5B`. Sin esa llave no se pueden publicar actualizaciones del APK. Si algún día se sube a Play Store con Play App Signing, agregar también la huella de Google a `assetlinks.json`.
+- Proyecto Android (Bubblewrap) en la PC: `C:\Users\AyoTh\bunnyrabbit-apk\` (`generar.js`, carpeta `twa/`).
+
 ## v1.25.0 — Los gerentes crean plantillas de WhatsApp (10 dic 2026)
 
 - Nueva pestaña **📝 Plantillas** en el panel de gerentes: nombre (se corrige solo a minúsculas y guion bajo), categoría (Marketing / Utilidad), idioma, **a qué sucursales mandarla** (marca cuáles ya la tienen), encabezado (ninguno, texto o imagen), mensaje con negritas y **+ Variable** con sus ejemplos, pie y hasta 3 botones, con vista previa de cómo le llega a la clienta. «Guardar y enviar a Meta» la manda a cada sucursal elegida y dice cuáles fallaron.

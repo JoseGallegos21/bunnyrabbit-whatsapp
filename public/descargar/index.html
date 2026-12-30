@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="es-MX">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Descargar BunnyRabbit</title>
+<meta name="description" content="Descarga la app de BunnyRabbit para Android: chats, citas, asistencia y corte en tu teléfono.">
+<meta name="theme-color" content="#111b21">
+<link rel="icon" href="/icons/favicon-32.png" sizes="32x32">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<style>
+  /* Un solo tema, oscuro: es el de la app (la pagina se ve igual que lo que van a instalar) */
+  :root{ --fondo:#0b141a; --panel:#111b21; --panel2:#182229; --linea:#26343c; --tinta:#e9edef; --suave:#aebac1; --tenue:#7f8f97; --verde:#00a884; --verde2:#25d366; --verde-bg:#0e2a22; --ambar:#f0b429; --ambar-bg:#2a2210; }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{margin:0;background:var(--fondo);color:var(--tinta);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;-webkit-font-smoothing:antialiased;
+    min-height:100vh;background-image:radial-gradient(1200px 500px at 50% -180px, #10352c 0%, rgba(11,20,26,0) 70%)}
+  a{color:var(--verde2)}
+  .envoltura{max-width:640px;margin:0 auto;padding:40px 16px 64px}
+  header{display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px}
+  .icono{width:96px;height:96px;border-radius:24px;box-shadow:0 12px 40px rgba(0,168,132,.25),0 0 0 1px rgba(255,255,255,.06)}
+  h1{font-size:30px;line-height:1.15;margin:14px 0 0;letter-spacing:-.01em;text-wrap:balance}
+  .lema{color:var(--suave);margin:4px 0 0;max-width:44ch}
+  .datos{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:14px}
+  .datos span{font-size:12.5px;color:var(--suave);background:var(--panel2);border:1px solid var(--linea);border-radius:99px;padding:3px 11px;font-variant-numeric:tabular-nums}
+  .accion{margin-top:24px;display:flex;flex-direction:column;align-items:center;gap:10px}
+  .boton{display:inline-flex;align-items:center;justify-content:center;gap:10px;background:var(--verde);color:#062019;font-weight:700;font-size:17px;text-decoration:none;border-radius:14px;padding:15px 26px;min-width:270px;
+    box-shadow:0 8px 24px rgba(0,168,132,.3);transition:transform .15s ease,background .15s ease}
+  .boton:hover{background:#06bf96;transform:translateY(-1px)}
+  .boton:focus-visible{outline:3px solid var(--verde2);outline-offset:3px}
+  .boton svg{width:22px;height:22px;flex:none}
+  .nota{font-size:13px;color:var(--tenue);text-align:center;max-width:48ch;margin:0}
+  .tarjeta{background:var(--panel);border:1px solid var(--linea);border-radius:16px;padding:20px 20px 8px;margin-top:22px}
+  .tarjeta h2{font-size:18px;margin:0 0 12px;letter-spacing:-.005em}
+  ol.pasos{list-style:none;counter-reset:p;padding:0;margin:0}
+  ol.pasos li{counter-increment:p;position:relative;padding:0 0 16px 44px}
+  ol.pasos li::before{content:counter(p);position:absolute;left:0;top:-1px;width:30px;height:30px;border-radius:50%;background:var(--verde-bg);color:var(--verde2);border:1px solid #1d5a49;
+    font-weight:700;font-size:14px;display:flex;align-items:center;justify-content:center}
+  ol.pasos b{color:var(--tinta)}
+  ol.pasos .det{display:block;color:var(--suave);font-size:14.5px}
+  .aviso{display:flex;gap:10px;background:var(--ambar-bg);border:1px solid #4a3b12;color:#f6e3b0;border-radius:12px;padding:12px 14px;font-size:14.5px;margin:4px 0 16px}
+  .aviso b{color:var(--ambar)}
+  details{border-top:1px solid var(--linea);padding:12px 0}
+  details:first-of-type{border-top:none;padding-top:0}
+  summary{cursor:pointer;font-weight:600;list-style:none;display:flex;justify-content:space-between;gap:12px}
+  summary::-webkit-details-marker{display:none}
+  summary::after{content:"+";color:var(--tenue);font-weight:400;font-size:20px;line-height:1}
+  details[open] summary::after{content:"–"}
+  summary:focus-visible{outline:2px solid var(--verde2);outline-offset:4px;border-radius:4px}
+  details p{color:var(--suave);font-size:14.5px;margin:8px 0 0}
+  .oculto{display:none}
+  .url{font-size:22px;font-weight:700;color:var(--verde2);word-break:break-all}
+  code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:var(--suave);background:var(--panel2);border:1px solid var(--linea);border-radius:6px;padding:2px 6px;word-break:break-all}
+  footer{margin-top:30px;text-align:center;font-size:12.5px;color:var(--tenue)}
+  @media (max-width:420px){ h1{font-size:26px} .boton{min-width:0;width:100%} }
+  @media (prefers-reduced-motion: reduce){ .boton{transition:none} }
+</style>
+</head>
+<body>
+<div class="envoltura">
+  <header>
+    <img class="icono" src="/icons/icon-192.png" width="96" height="96" alt="">
+    <h1>BunnyRabbit para Android</h1>
+    <p class="lema">Tus chats de WhatsApp, citas, asistencia y corte, en una app en tu teléfono.</p>
+    <div class="datos"><span>Versión 1.0.0</span><span>1.7 MB</span><span>Android 7 o más nuevo</span></div>
+  </header>
+
+  <!-- Android (y por defecto) -->
+  <div id="bloque-android">
+    <div class="accion">
+      <a class="boton" id="btn-apk" href="/descargas/BunnyRabbit.apk" download="BunnyRabbit.apk">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+        Descargar la app
+      </a>
+      <p class="nota">Se instala desde aquí, no desde la Play Store. Usas el mismo usuario y contraseña de siempre.</p>
+    </div>
+
+    <section class="tarjeta" aria-labelledby="t-instalar">
+      <h2 id="t-instalar">Cómo instalarla</h2>
+      <ol class="pasos">
+        <li><b>Toca “Descargar la app”.</b><span class="det">Si Chrome pregunta si quieres conservar el archivo, toca <b>Descargar de todas formas</b>.</span></li>
+        <li><b>Abre el archivo descargado.</b><span class="det">Tócalo en el aviso de descarga, o búscalo en <b>Archivos → Descargas → BunnyRabbit.apk</b>.</span></li>
+        <li><b>Permite la instalación, solo la primera vez.</b><span class="det">Android puede decir que no instala apps de esta fuente: toca <b>Configuración</b>, activa <b>Permitir de esta fuente</b> y regresa.</span></li>
+        <li><b>Toca “Instalar”.</b><span class="det">Si aparece Google Play Protect, toca <b>Más detalles → Instalar de todas formas</b>. Sale porque la app no viene de la Play Store.</span></li>
+        <li><b>Abre BunnyRabbit</b> desde tus apps e inicia sesión.</li>
+      </ol>
+    </section>
+  </div>
+
+  <!-- iPhone / iPad -->
+  <div id="bloque-ios" class="oculto">
+    <section class="tarjeta" aria-labelledby="t-ios">
+      <h2 id="t-ios">En iPhone se instala desde Safari</h2>
+      <div class="aviso"><span aria-hidden="true">ⓘ</span><span>El archivo de descarga es solo para Android. En iPhone, BunnyRabbit se agrega a la pantalla de inicio y funciona igual que una app.</span></div>
+      <ol class="pasos">
+        <li><b>Abre <a href="/">bunnyrabbit.lat</a> en Safari.</b><span class="det">Tiene que ser Safari, no Chrome.</span></li>
+        <li><b>Toca el botón Compartir</b><span class="det">El cuadro con la flecha hacia arriba, abajo en la pantalla.</span></li>
+        <li><b>Elige “Agregar a inicio”</b> y toca <b>Agregar</b>.</li>
+        <li><b>Abre BunnyRabbit</b> desde el ícono nuevo e inicia sesión.</li>
+      </ol>
+    </section>
+  </div>
+
+  <!-- Computadora -->
+  <div id="bloque-pc" class="oculto">
+    <section class="tarjeta" aria-labelledby="t-pc" style="text-align:center;padding-bottom:20px">
+      <h2 id="t-pc">Abre esta página en tu teléfono</h2>
+      <p style="color:var(--suave);margin:0 0 6px">Escribe esta dirección en el navegador de tu teléfono Android:</p>
+      <div class="url">bunnyrabbit.lat/descargar</div>
+      <p class="nota" style="margin:12px auto 0">También puedes descargar el archivo aquí y pasarlo al teléfono: <a href="/descargas/BunnyRabbit.apk" download="BunnyRabbit.apk">BunnyRabbit.apk</a></p>
+    </section>
+  </div>
+
+  <section class="tarjeta" aria-labelledby="t-preguntas">
+    <h2 id="t-preguntas">Preguntas frecuentes</h2>
+    <details>
+      <summary>¿Es segura?</summary>
+      <p>Sí. Es la app oficial de BunnyRabbit, firmada por nosotros, y solo abre bunnyrabbit.lat. El aviso de Android aparece con cualquier app que no viene de la Play Store.</p>
+    </details>
+    <details>
+      <summary>¿Tengo que descargarla otra vez cuando haya mejoras?</summary>
+      <p>No. Las mejoras de BunnyRabbit llegan solas cada vez que abres la app. Solo si algún día sale una versión nueva del archivo te avisamos aquí.</p>
+    </details>
+    <details>
+      <summary>Ya la tenía instalada desde Chrome, ¿qué hago?</summary>
+      <p>Puedes usar cualquiera de las dos: es la misma app con los mismos datos. Si instalas esta, puedes quitar el ícono anterior para no tener dos.</p>
+    </details>
+    <details>
+      <summary>No me deja instalarla</summary>
+      <p>Revisa que el teléfono tenga Android 7 o más nuevo y espacio libre. Si dice que el paquete está dañado, bórrala de Descargas y descárgala de nuevo con buena señal.</p>
+    </details>
+    <details>
+      <summary>¿Cómo verifico que el archivo es el original?</summary>
+      <p>Huella SHA-256 del archivo:<br><code>88cf8c2494ce7f5e3d1307edabe81b48b8cd697931e264d5b47163e106e1e773</code></p>
+    </details>
+  </section>
+
+  <footer>BunnyRabbit · Paquete <code>lat.bunnyrabbit.app</code></footer>
+</div>
+<script>
+  // Mostrar las instrucciones del dispositivo que abrió la página
+  (function () {
+    var ua = navigator.userAgent || '';
+    var ios = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    var android = /Android/i.test(ua);
+    if (ios) { document.getElementById('bloque-android').classList.add('oculto'); document.getElementById('bloque-ios').classList.remove('oculto'); }
+    else if (!android) { document.getElementById('bloque-android').classList.add('oculto'); document.getElementById('bloque-pc').classList.remove('oculto'); }
+  })();
+</script>
+</body>
+</html>

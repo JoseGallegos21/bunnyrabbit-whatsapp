@@ -1,0 +1,10 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "lat.bunnyrabbit.app",
+      "sha256_cert_fingerprints": ["93:4A:CB:D2:22:47:45:B5:C2:50:6E:10:FC:83:02:B6:4F:EF:2D:6E:4B:C8:71:F4:FF:12:C3:C4:FB:AB:A0:5B"]
+    }
+  }
+]

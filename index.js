@@ -34,7 +34,7 @@ app.use((req, res, next) => { if (req.body == null) req.body = {}; next(); });
 app.use(require('express').static('public'));
 // Android (APK = Trusted Web Activity): Digital Asset Links. express.static ignora las carpetas que
 // empiezan con punto, asi que este archivo se sirve aparte. Sin el, la app abre con barra del navegador.
-app.get('/.well-known/assetlinks.json', (req, res) => res.type('application/json').sendFile(path.join(__dirname, 'public', '.well-known', 'assetlinks.json')));
+app.get('/.well-known/assetlinks.json', (req, res) => res.type('application/json').sendFile(path.join(__dirname, 'public', '.well-known', 'assetlinks.json'), { dotfiles: 'allow' }));
 
 // Extension anclada (antes /jpeg|jpg.../ dejaba pasar .gifx, .pngx, etc.)
 const EXT_IMG = /^\.(jpe?g|png|gif|webp)$/;

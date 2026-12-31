@@ -1,5 +1,11 @@
 # Changelog — BunnyRabbit
 
+## v1.29.4 — Meta borra los archivos en ~7-10 días, no en 30 (30 dic 2026)
+
+- Al guardar el historial se comprobó con Meta: los archivos de los números en coexistencia ya no existen a los ~7-10 días (del 20 dic hacia atrás ya no estaban; del 25 en adelante sí). Por eso el guardado en el servidor de v1.29.3 es lo único que los conserva.
+- El aviso del chat ahora dice «Archivo no disponible: WhatsApp ya lo borró (solo los guarda unos días)» en vez de «30 días».
+- Al publicar v1.29.3 se guardaron los archivos que Meta aún tenía (aprox. del 21 dic en adelante); los anteriores ya no se pueden recuperar.
+
 ## v1.29.3 — Las fotos y audios de WhatsApp se guardan en el servidor (30 dic 2026)
 
 - **Antes:** el chat pedía cada archivo a Meta al abrirlo, y Meta los borra a los ~30 días: las fotos viejas salían «no disponible».

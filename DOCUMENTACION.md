@@ -214,7 +214,7 @@ Usuarios, sucursales (crear/editar/ver equipo), números de WhatsApp (coexistenc
 - **Fotos de perfil de clientes:** Meta no las expone por API. Se usan avatares con iniciales + color.
   (La foto del propio usuario del sistema **sí** se puede subir; la del número de la sucursal también existe.)
 - **Multimedia vieja:** los mensajes guardados como `[media]` (sin `media_id`) no se pueden recuperar (el chat
-  muestra un aviso). Lo que llegó más de ~30 días antes del 30/dic/2026 (v1.29.3) ya no está en Meta ni en el servidor.
+  muestra un aviso). Meta borra los archivos de coexistencia a los ~7-10 días: lo anterior al ~21/dic/2026 ya no está en Meta ni en el servidor.
 - **Estadísticas de plantillas (Template Insights):** NO disponibles por API para cuentas **SMB/coexistencia**
   (Meta responde `#10 SMB business type`). Los números existen solo en el WhatsApp Manager de Meta. Para
   tener stats propias habría que enviar las difusiones **desde el CRM**.

@@ -3705,8 +3705,8 @@ function cargarMediaVisibles(){
       else w.innerHTML='<a href="'+u+'" download style="color:#53bdeb;text-decoration:none">📄 Descargar documento</a>';
     })
     .catch(function(err){
-      // 404 = Meta ya borró el archivo (lo guarda ~30 días). Otro error (red, sesión): se puede reintentar.
-      if(err && err.message==='404'){ w.innerHTML='<div style="font-size:12px;color:#8696a0;padding:4px 0">📎 Archivo no disponible: WhatsApp solo lo guarda 30 días</div>'; return; }
+      // 404 = Meta ya borró el archivo (en coexistencia los guarda ~7-10 días). Otro error (red, sesión): se puede reintentar.
+      if(err && err.message==='404'){ w.innerHTML='<div style="font-size:12px;color:#8696a0;padding:4px 0">📎 Archivo no disponible: WhatsApp ya lo borró (solo los guarda unos días)</div>'; return; }
       w.innerHTML='<div style="font-size:12px;color:#8696a0;padding:4px 0;cursor:pointer;text-decoration:underline">📎 No se pudo cargar el archivo. Toca para reintentar</div>';
       w.onclick=function(){ w.onclick=null; w.removeAttribute('data-cargado'); cargarMediaVisibles(); };
     });

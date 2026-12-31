@@ -1,6 +1,6 @@
 // Guarda en el disco del servidor los archivos de WhatsApp (fotos, audios, videos,
 // documentos, stickers) en cuanto llegan, para que se sigan viendo cuando Meta los
-// borra (Meta solo los conserva unos 30 dias).
+// borra (en coexistencia los conserva solo ~7-10 dias, comprobado el 30/dic/2026).
 //
 // - Carpeta: MEDIA_DIR (por defecto, junto a la app: /root/bunnyrabbit-whatsapp-media),
 //   FUERA del repo para que ningun deploy la toque. Subcarpetas por mes: 2026-12/162147.jpg

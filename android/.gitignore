@@ -1,0 +1,12 @@
+node_modules/
+twa/build/
+twa/app/build/
+twa/.gradle/
+twa/local.properties
+*.apk
+*.idsig
+*.aab
+*.keystore
+*.jks
+*.p12
+.pw

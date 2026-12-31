@@ -245,7 +245,8 @@ db.serialize(() => {
     ['costo_usd', 'REAL DEFAULT 0'],
     ['media_id', 'TEXT'],        // id del archivo en Meta (para descargarlo bajo demanda)
     ['media_tipo', 'TEXT'],      // image | video | audio | document | sticker
-    ['media_mime', 'TEXT']       // tipo MIME reportado por Meta
+    ['media_mime', 'TEXT'],      // tipo MIME reportado por Meta
+    ['media_local', 'TEXT']      // archivo guardado en el servidor (media_local.js); '-' = Meta ya no lo tiene
   ]);
   ensureColumns('difusiones', [
     ['plantilla_id', 'INTEGER'],
@@ -971,19 +972,42 @@ app.post('/api/contactos/etapa', auth, requireRole('admin', 'supervisor', 'recep
     (err) => err ? res.status(500).json({ error: err.message }) : res.json({ ok: true, etapa }));
 });
 
-// Descarga bajo demanda el archivo multimedia de un mensaje. Pide a Meta la URL
-// temporal con el token del número y hace de proxy (el navegador nunca ve el
-// token). Solo funciona mientras el archivo siga en los servidores de Meta;
-// para media viejo cuyo id ya expiró, responde 404 y el chat lo muestra como no
-// disponible.
+// Archivos de WhatsApp guardados en el servidor (ver media_local.js): se bajan en
+// cuanto llegan para que no se pierdan cuando Meta los borra (~30 dias).
+const mediaLocal = require('./media_local')({
+  db,
+  dir: process.env.MEDIA_DIR || path.join(__dirname, '..', path.basename(__dirname) + '-media'),
+  maxGB: process.env.MEDIA_MAX_GB ? Number(process.env.MEDIA_MAX_GB) : 3.5,
+  minLibreGB: process.env.MEDIA_MIN_LIBRE_GB ? Number(process.env.MEDIA_MIN_LIBRE_GB) : 1.5
+});
+// Al arrancar (con 2 min de margen) y cada madrugada: guardar lo de los ultimos 30
+// dias que aun no este en disco (lo que llego mientras la app estaba apagada, etc.).
+setTimeout(() => mediaLocal.rellenar(30).then(n => n && console.log('[MEDIA] relleno: ' + n + ' archivo(s) en cola')).catch(e => console.error('[MEDIA] relleno:', e.message)), 2 * 60 * 1000);
+
+// Archivo multimedia de un mensaje. Si ya esta guardado en el servidor se manda
+// desde el disco; si no, se pide a Meta con el token del numero (el navegador nunca
+// ve el token) y de paso se guarda. Si Meta ya lo borro, 404 y el chat lo muestra
+// como no disponible.
 app.get('/api/media/:id', auth, (req, res) => {
-  db.get('SELECT numero_id, media_id, media_mime FROM mensajes WHERE id=?', [req.params.id], (e, row) => {
+  db.get('SELECT id, numero_id, media_id, media_mime, media_local, timestamp FROM mensajes WHERE id=?', [req.params.id], (e, row) => {
     if (e || !row || !row.media_id) return res.sendStatus(404);
     if ((req.user.rol === 'recepcionista' || req.user.rol === 'tecnica') && row.numero_id !== req.user.numero_id) return res.sendStatus(403);
+    const enviar = (archivo, mime) => {
+      res.set('Cache-Control', 'private, max-age=86400');
+      res.set('Content-Type', mime || row.media_mime || 'application/octet-stream');
+      res.sendFile(archivo, err => { if (err && !res.headersSent) res.sendStatus(404); });
+    };
+    const local = mediaLocal.archivoDe(row);
+    if (local) return enviar(local, row.media_mime);
+    if (row.media_local === '-') return res.sendStatus(404);
     db.get('SELECT token FROM numeros WHERE phone_number_id=?', [row.numero_id], async (e2, num) => {
       const tk = num && num.token;
       if (!tk) return res.sendStatus(502);
       try {
+        const r = await mediaLocal.descargar(row, tk);
+        if (r.archivo) return enviar(r.archivo, r.mime);
+        if (r.noDisponible) return res.sendStatus(404);
+        // Muy grande para guardarlo, o disco lleno: se manda directo desde Meta sin guardar.
         const metaResp = await fetch('https://graph.facebook.com/v19.0/' + row.media_id, { headers: { Authorization: 'Bearer ' + tk } });
         const mj = await metaResp.json();
         if (!mj || !mj.url) return res.sendStatus(404);
@@ -992,9 +1016,15 @@ app.get('/api/media/:id', auth, (req, res) => {
         res.set('Content-Type', mj.mime_type || row.media_mime || 'application/octet-stream');
         res.set('Cache-Control', 'private, max-age=86400');
         res.send(Buffer.from(await bin.arrayBuffer()));
-      } catch (err) { console.error('[MEDIA]', err.message); res.sendStatus(502); }
+      } catch (err) { console.error('[MEDIA]', err.message); if (!res.headersSent) res.sendStatus(502); }
     });
   });
+});
+
+// Estado del guardado de archivos (admin/supervisor): cuanto ocupa, cola pendiente, disco libre.
+app.get('/api/media-estado', auth, async (req, res) => {
+  if (req.user.rol !== 'admin' && req.user.rol !== 'supervisor') return res.status(403).json({ error: 'Sin acceso' });
+  try { res.json(await mediaLocal.estado()); } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 // Historial de mensajes de un contacto (lo usa el panel de supervisor al abrir un chat)
@@ -1375,7 +1405,8 @@ async function coexProcesarEchoes(value) {
       let tsEco = null;
       if (m.timestamp) { const d = new Date(Number(m.timestamp) * 1000); if (!isNaN(d)) tsEco = d.toISOString().slice(0, 19).replace('T', ' '); }
       db.run('INSERT INTO mensajes (numero_id, contacto, mensaje, direccion, timestamp, origen, media_id, media_tipo, media_mime) VALUES (?,?,?,?,COALESCE(?,CURRENT_TIMESTAMP),?,?,?,?)',
-        [numero_id, telefono, textoEco, 'saliente', tsEco, 'celular', mediaEco?.media_id || null, mediaEco?.media_tipo || null, mediaEco?.media_mime || null]);
+        [numero_id, telefono, textoEco, 'saliente', tsEco, 'celular', mediaEco?.media_id || null, mediaEco?.media_tipo || null, mediaEco?.media_mime || null],
+        function (err) { if (!err && mediaEco) mediaLocal.encolar(this.lastID); });
       db.run("INSERT INTO contactos (telefono, numero_id, etapa, prioridad, origen) VALUES (?,?,'Nuevo','Media','celular') ON CONFLICT(telefono) DO NOTHING", [telefono, numero_id]);
     }
   } catch (e) { console.error('[COEX] echoes:', e.message); }
@@ -1414,7 +1445,8 @@ async function coexProcesarHistorial(value) {
       let ts = null;
       if (m.timestamp) { const d = new Date(Number(m.timestamp) * 1000); if (!isNaN(d)) ts = d.toISOString().slice(0, 19).replace('T', ' '); }
       db.run('INSERT INTO mensajes (numero_id, contacto, mensaje, direccion, timestamp, origen, media_id, media_tipo, media_mime) VALUES (?,?,?,?,COALESCE(?,CURRENT_TIMESTAMP),?,?,?,?)',
-        [numero_id, telefono, textoFinal, deMi ? 'saliente' : 'entrante', ts, 'historial', media?.media_id || null, media?.media_tipo || null, media?.media_mime || null]);
+        [numero_id, telefono, textoFinal, deMi ? 'saliente' : 'entrante', ts, 'historial', media?.media_id || null, media?.media_tipo || null, media?.media_mime || null],
+        function (err) { if (!err && media) mediaLocal.encolar(this.lastID); });
       db.run(`INSERT INTO contactos (telefono, numero_id, etapa, prioridad, origen) VALUES (?, ?, 'Nuevo', 'Media', 'historial') ON CONFLICT(telefono) DO NOTHING`, [telefono, numero_id]);
       guardados++;
     };
@@ -1468,7 +1500,8 @@ app.post('/webhook', verificarFirmaMeta, (req, res) => {
           const textoFinal = media ? (media.caption || etiquetaMedia(media.media_tipo)) : texto;
           const origen = origenDelMensaje(msg, texto);
           db.run('INSERT INTO mensajes (numero_id, contacto, mensaje, direccion, origen, media_id, media_tipo, media_mime) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-            [numero_id, telefono, textoFinal, 'entrante', origen, media?.media_id || null, media?.media_tipo || null, media?.media_mime || null]);
+            [numero_id, telefono, textoFinal, 'entrante', origen, media?.media_id || null, media?.media_tipo || null, media?.media_mime || null],
+            function (err) { if (!err && media) mediaLocal.encolar(this.lastID); });
           db.run(`INSERT INTO contactos (telefono, numero_id, etapa, prioridad, origen, etapa_desde) VALUES (?, ?, 'Nuevo', 'Media', ?, CURRENT_TIMESTAMP) ON CONFLICT(telefono) DO NOTHING`, [telefono, numero_id, origen]);
           // Reactivar: si un contacto "Perdido" vuelve a escribir, regresa a Nuevo
           db.run("UPDATE contactos SET etapa='Nuevo', etapa_desde=CURRENT_TIMESTAMP WHERE telefono=? AND etapa='Perdido'", [telefono]);
@@ -4686,6 +4719,15 @@ cronJobs.schedule('0 7 * * *', async () => {
 // telefono su libreta para ir llenando los nombres de los contactos. Meta limita
 // la frecuencia de este sync; una vez al dia va holgado. Con retraso entre numeros
 // para no toparse con el rate limit cuando haya varios.
+// CRON — Archivos de WhatsApp (4:45am MX): guardar lo pendiente de los ultimos 30 dias
+// y borrar los mas viejos si la carpeta paso del limite o el disco tiene poco espacio.
+cronJobs.schedule('45 4 * * *', () => {
+  mediaLocal.limpiar()
+    .then(() => mediaLocal.rellenar(30))
+    .then(n => console.log('[CRON] archivos de WhatsApp: ' + n + ' en cola para guardar'))
+    .catch(e => console.error('[CRON] archivos de WhatsApp:', e.message));
+}, { timezone: 'America/Mexico_City' });
+
 cronJobs.schedule('30 4 * * *', () => {
   const V = process.env.META_GRAPH_VERSION || 'v21.0';
   db.all("SELECT phone_number_id, token FROM numeros WHERE token IS NOT NULL AND token != ''", [], async (err, nums) => {

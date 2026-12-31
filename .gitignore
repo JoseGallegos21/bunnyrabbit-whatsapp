@@ -7,3 +7,7 @@ whatsapp.db
 public/uploads/
 *.bak.*
 gcal-sa.json
+
+# Archivos de WhatsApp guardados en el servidor (por si alguien apunta MEDIA_DIR dentro del repo)
+*-media/
+media_guardada/

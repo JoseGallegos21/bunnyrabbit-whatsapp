@@ -33,6 +33,14 @@ CRM de WhatsApp (bunnyrabbit.lat) que reemplaza GoHighLevel para 23 sucursales d
 - Plantillas a Meta con **componentes completos**: encabezado de texto, cuerpo con ejemplos de variables, pie y **botones de respuesta rápida**.
 - Workflows: casilla **"crear una copia por cada sucursal en coexistencia"**.
 
+## Novedades 30/dic/2026 (sesión desde la PC Windows)
+
+- **App Android (APK)** v1.29.0–v1.29.1: TWA `lat.bunnyrabbit.app`, se baja en `/descargar/`; en Android el aviso de la web dice «Descargar app» y baja el APK. Proyecto y cómo regenerar/firmar: [android/README.md](android/README.md). La llave de firma NO está en git (PC de administración, `BunnyRabbit-Respaldos\android\`).
+- **v1.29.2:** los mensajes sin contenido (reacciones, ubicación, contactos, editados/borrados, fotos «ver una vez», encuestas) ya no se guardan como `[media]` (parecían fotos rotas).
+- **v1.29.3:** los archivos de WhatsApp se **guardan en el servidor** al llegar (`media_local.js`, carpeta `/root/bunnyrabbit-whatsapp-media`, fuera del repo) para que no se pierdan a los ~30 días en que Meta los borra. Límite 3.5 GB / 1.5 GB libres mínimos (borra lo más viejo). Estado: `GET /api/media-estado` (admin/supervisor). Esa carpeta NO entra en el respaldo de la base.
+- **API web para prospectos** (`POST /api/v1/leads`): lista en la rama `feature/api-leads` (31/31 pruebas), **sin publicar**: falta el visto bueno del dueño. Al unirla a main solo choca `CHANGELOG.md`; renumerar a **v1.30.0**.
+- Pendientes que no son de código: **método de pago en Meta** (error 131042, ~117 mensajes rechazados) y **`META_APP_SECRET` sin configurar** en `.env` (el webhook acepta peticiones sin firma).
+
 ## PENDIENTES (por prioridad)
 
 ### 1. Seguridad — URGENTE

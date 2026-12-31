@@ -100,7 +100,7 @@ whatsapp.db         Base de datos SQLite — NO versionado
 | `numeros` | Números de WhatsApp por sucursal (phone_number_id, token, waba_id, pixel/CAPI, estado de sync). |
 | `sucursales` | Sucursales (nombre, dirección, phone_number_id, logo). |
 | `contactos` | Clientes (telefono, nombre, notas, etapa, prioridad, sucursal, numero_id, origen). |
-| `mensajes` | Todos los mensajes (contacto, mensaje, direccion, timestamp, leido, origen, tipo, **media_id/media_tipo/media_mime**). |
+| `mensajes` | Todos los mensajes (contacto, mensaje, direccion, timestamp, leido, origen, tipo, **media_id/media_tipo/media_mime/media_local**). |
 | `plantillas` | Plantillas de WhatsApp (nombre, categoria, contenido, estado_meta, meta_template_id, botones). |
 | `difusiones` | Campañas masivas desde el CRM (plantilla, total, enviados, fallidos, costo). |
 | `remarketing_solicitudes` | Remarketing con aprobación (recepcionista pide → supervisor aprueba). |
@@ -125,7 +125,7 @@ Todos bajo `/api`, con `Authorization: Bearer <jwt>` salvo `/api/login` y `/webh
 
 - **Sesión / perfil:** `POST /login`, `GET /mi-perfil`, `POST /mi-perfil/foto`.
 - **Chat:** `GET /conversaciones` (lista lateral), `GET /mensajes` y `GET /mensajes/:telefono` (historial),
-  `POST /enviar`, `PUT /leer/:contacto`, `GET /media/:id` (proxy de multimedia), `POST /upload`.
+  `POST /enviar`, `PUT /leer/:contacto`, `GET /media/:id` (multimedia: desde el disco o Meta), `GET /media-estado`, `POST /upload`.
 - **Métricas:** `GET /metricas`, `GET /metricas/conversaciones` (por conversación), `GET /metricas/supervisor`.
 - **Contactos / etiquetas:** `GET/PUT/DELETE /contactos...`, `POST /contactos/importar` (CSV), `*/etiquetas`.
 - **Usuarios / sucursales:** `GET/POST/PUT/DELETE /usuarios`, `/sucursales`, `/sucursales/:id/usuarios` (equipo).
@@ -178,8 +178,12 @@ Usuarios, sucursales (crear/editar/ver equipo), números de WhatsApp (coexistenc
   libreta del teléfono (de ahí salen los nombres).
 - **Nombres de contacto:** del perfil de WhatsApp de quien escribe (`value.contacts[].profile.name`) o de
   la libreta del teléfono (sync de coexistencia, cron diario 4:30am). No pisa nombres puestos a mano.
-- **Multimedia:** al llegar se guarda el `media_id`; `GET /api/media/:id` hace de proxy (pide la URL a Meta
-  con el token del número y devuelve el binario; el navegador nunca ve el token).
+- **Multimedia:** al llegar se guarda el `media_id` y el archivo se baja al servidor (`media_local.js`, carpeta
+  `MEDIA_DIR`, por defecto `/root/bunnyrabbit-whatsapp-media`; columna `mensajes.media_local`). `GET /api/media/:id`
+  lo manda desde el disco; si aún no está, lo pide a Meta con el token del número (el navegador nunca ve el token)
+  y lo guarda. Límite de espacio `MEDIA_MAX_GB`/`MEDIA_MIN_LIBRE_GB` (borra lo más viejo); estado en
+  `GET /api/media-estado`. Los mensajes sin contenido (reacciones, ubicación, «ver una vez», etc.) se guardan con
+  texto descriptivo, no como `[media]`.
 - **Firma del webhook:** se valida con `META_APP_SECRET` (HMAC-SHA256).
 
 ---
@@ -209,8 +213,8 @@ Usuarios, sucursales (crear/editar/ver equipo), números de WhatsApp (coexistenc
 
 - **Fotos de perfil de clientes:** Meta no las expone por API. Se usan avatares con iniciales + color.
   (La foto del propio usuario del sistema **sí** se puede subir; la del número de la sucursal también existe.)
-- **Multimedia vieja:** los mensajes previos guardados solo como `[media]` (sin `media_id`) no se pueden
-  recuperar; además Meta borra los archivos a ~30 días. Solo se ve el media **nuevo**.
+- **Multimedia vieja:** los mensajes guardados como `[media]` (sin `media_id`) no se pueden recuperar (el chat
+  muestra un aviso). Lo que llegó más de ~30 días antes del 30/dic/2026 (v1.29.3) ya no está en Meta ni en el servidor.
 - **Estadísticas de plantillas (Template Insights):** NO disponibles por API para cuentas **SMB/coexistencia**
   (Meta responde `#10 SMB business type`). Los números existen solo en el WhatsApp Manager de Meta. Para
   tener stats propias habría que enviar las difusiones **desde el CRM**.

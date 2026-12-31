@@ -1,5 +1,15 @@
 # Changelog — BunnyRabbit
 
+## v1.29.3 — Las fotos y audios de WhatsApp se guardan en el servidor (30 dic 2026)
+
+- **Antes:** el chat pedía cada archivo a Meta al abrirlo, y Meta los borra a los ~30 días: las fotos viejas salían «no disponible».
+- **Ahora:** cada foto, audio, video, documento o sticker se **baja al servidor en cuanto llega** (recibidos, enviados desde el celular e historial) y el chat lo muestra desde ahí. Nuevo módulo `media_local.js`; columna `mensajes.media_local` (ruta del archivo, o `-` si Meta ya no lo tiene).
+- Carpeta `MEDIA_DIR` (por defecto `/root/bunnyrabbit-whatsapp-media`, **fuera del repo**: ningún deploy la toca), con subcarpetas por mes. **No entra en el respaldo de la base.**
+- Cola de 2 descargas a la vez, escritas directo a disco (el servidor tiene poca RAM). Si Meta pide bajar el ritmo, se pausa 15 min. Archivos de más de 25 MB no se guardan (se siguen mostrando desde Meta mientras existan).
+- **Espacio:** si la carpeta pasa de `MEDIA_MAX_GB` (3.5) o el disco queda con menos de `MEDIA_MIN_LIBRE_GB` (1.5) libres, se borran primero los archivos más viejos. Cron diario 4:45 am: limpieza + guardar lo pendiente de los últimos 30 días. Al arrancar (a los 2 min) se encola lo de los últimos 30 días que aún no está guardado.
+- `GET /api/media-estado` (admin/supervisor): espacio usado, cola y disco libre.
+- Repo: carpeta **`android/`** con el proyecto del APK (sin la llave de firma), instrucciones para regenerarlo y las pruebas del aviso y del chat; `tools/test_media_local.js` prueba el guardado de archivos.
+
 ## v1.29.2 — Ya no salen mensajes «[media]» que parecían fotos rotas (30 dic 2026)
 
 - **Causa:** cuando WhatsApp avisa de un mensaje pero no manda su contenido (foto «ver una vez», encuesta, reacción, ubicación, contacto, mensaje editado o eliminado, archivos pendientes del historial), se guardaba el texto `[media]` sin archivo. En el chat parecía una imagen que no cargaba, en la web y en el APK por igual. Las fotos normales sí se bajan bien (se comprobó con las de hoy).

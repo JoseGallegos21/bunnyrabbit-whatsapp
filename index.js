@@ -1280,7 +1280,47 @@ function textoDeMensaje(msg) {
     const t = (i.button_reply && i.button_reply.title) || (i.list_reply && i.list_reply.title) || '';
     return { texto: t, esBoton: true };
   }
-  return { texto: msg.text?.body || '[media]', esBoton: false };
+  if (msg.text?.body) return { texto: msg.text.body, esBoton: false };
+  // Tipos sin texto ni archivo descargable. Antes todos quedaban como "[media]" y
+  // en el chat parecian fotos rotas; ahora se guardan con una descripcion legible.
+  const t = msg.type;
+  if (t === 'reaction') {
+    const emo = msg.reaction?.emoji;
+    return { texto: emo ? 'Reaccionó ' + emo + ' a un mensaje' : 'Quitó su reacción a un mensaje', esBoton: false };
+  }
+  if (t === 'location' && msg.location) {
+    const l = msg.location;
+    const lugar = [l.name, l.address].filter(Boolean).join(' · ');
+    const mapa = (l.latitude != null && l.longitude != null) ? ' https://maps.google.com/?q=' + l.latitude + ',' + l.longitude : '';
+    return { texto: '📍 Ubicación' + (lugar ? ': ' + lugar : '') + mapa, esBoton: false };
+  }
+  if (t === 'contacts' && Array.isArray(msg.contacts)) {
+    const lista = msg.contacts.map(c => [c.name?.formatted_name, c.phones?.[0]?.phone].filter(Boolean).join(' ')).filter(Boolean);
+    return { texto: '👤 Contacto compartido' + (lista.length ? ': ' + lista.join(', ') : ''), esBoton: false };
+  }
+  if (t === 'edit') {
+    const nuevo = msg.edit?.message?.text?.body;
+    return { texto: nuevo ? '✏️ (editado) ' + nuevo : '✏️ Editó un mensaje', esBoton: false };
+  }
+  if (t === 'revoke') return { texto: '🚫 Eliminó un mensaje', esBoton: false };
+  if (t === 'system' && msg.system?.body) return { texto: 'ℹ️ ' + msg.system.body, esBoton: false };
+  if (t === 'order') return { texto: '🛒 Pedido del catálogo', esBoton: false };
+  if (t === 'album') return { texto: '🖼️ Álbum de fotos', esBoton: false };
+  // Foto/video/audio con archivo: el texto lo pone mediaDeMensaje (pie o etiqueta).
+  if (msg[t] && msg[t].id) return { texto: '', esBoton: false };
+  avisarTipoNoSoportado(msg);
+  return { texto: MSG_NO_DISPONIBLE, esBoton: false };
+}
+// Lo que se guarda cuando WhatsApp avisa de un mensaje pero no manda su contenido
+// (fotos "ver una vez", encuestas, archivos del historial pendientes, etc.).
+const MSG_NO_DISPONIBLE = '📎 Mensaje que WhatsApp no comparte con el CRM (foto de una sola vez, encuesta u otro). Revísalo en el celular.';
+// Registra en el log, una vez por tipo y por arranque, los tipos que no sabemos leer.
+const _tiposAvisados = new Set();
+function avisarTipoNoSoportado(msg) {
+  const t = String(msg?.type || 'sin_tipo');
+  if (_tiposAvisados.has(t)) return;
+  _tiposAvisados.add(t);
+  try { console.log('[MENSAJE] tipo sin contenido legible:', t, 'campos:', Object.keys(msg || {}).join(','), JSON.stringify(msg.errors || msg.unsupported || '').slice(0, 300)); } catch (e) {}
 }
 
 // Extrae el archivo multimedia de un mensaje entrante (imagen, video, audio,

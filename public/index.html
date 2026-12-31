@@ -3090,7 +3090,7 @@ function renderChats(){
   }
   var html=lista.map(function(c){
     var tel=c.contacto, etapa=c.etapa||'Nuevo';
-    var preview=String(c.mensaje||'').replace(/&/g,'&amp;').replace(/</g,'&lt;');
+    var preview=String(c.mensaje==='[media]'?'📎 Archivo':(c.mensaje||'')).replace(/&/g,'&amp;').replace(/</g,'&lt;');
     var iconos=(c.fijado?'<span title="Fijado" style="font-size:12px">📌</span>':'')+(c.favorito?'<span title="Favorito" style="font-size:12px">⭐</span>':'');
     var badge=(c.no_leidos>0)?('<div class="badge">'+c.no_leidos+'</div>'):(c.no_leido?'<div class="badge">●</div>':'');
     var check=modoSeleccion?('<div class="chat-check">'+(chatSel[tel]?'✓':'')+'</div>'):'';
@@ -3642,6 +3642,9 @@ function renderMensajes(tel){
       var capTxt=mImg?(mImg[2]||'').trim():'';
       contenido='<img src="'+url+'" style="max-width:220px;border-radius:6px;display:block;margin-bottom:4px;cursor:zoom-in" onclick="abrirLightbox(this.src)">'+
         (capTxt?'<div style="margin-bottom:4px">'+esc(capTxt)+'</div>':'');
+    } else if(contenido==='[media]'){
+      // Mensajes viejos guardados sin archivo (WhatsApp avisó del mensaje pero no mandó el contenido).
+      contenido='<div style="font-size:12px;color:#8696a0;font-style:italic">📎 Mensaje que WhatsApp no comparte con el CRM (foto de una sola vez, encuesta u otro). Revísalo en el celular.</div>';
     } else {
       contenido=esc(contenido);
     }
@@ -3693,7 +3696,7 @@ function cargarMediaVisibles(){
     var id=w.getAttribute('data-mid'), tipo=w.getAttribute('data-mtipo');
     w.setAttribute('data-cargado','1');
     fetch('/api/media/'+id,{headers:{Authorization:'Bearer '+token}})
-    .then(function(r){ if(!r.ok) throw new Error('no'); return r.blob(); })
+    .then(function(r){ if(!r.ok) throw new Error(String(r.status)); return r.blob(); })
     .then(function(b){
       var u=URL.createObjectURL(b);
       if(tipo==='image'||tipo==='sticker') w.innerHTML='<img src="'+u+'" style="max-width:240px;max-height:300px;border-radius:8px;display:block;cursor:zoom-in" onclick="abrirLightbox(this.src)">';
@@ -3701,7 +3704,12 @@ function cargarMediaVisibles(){
       else if(tipo==='audio') w.innerHTML='<audio src="'+u+'" controls style="max-width:220px"></audio>';
       else w.innerHTML='<a href="'+u+'" download style="color:#53bdeb;text-decoration:none">📄 Descargar documento</a>';
     })
-    .catch(function(){ w.innerHTML='<div style="font-size:12px;color:#8696a0;padding:4px 0">📎 Archivo no disponible</div>'; });
+    .catch(function(err){
+      // 404 = Meta ya borró el archivo (lo guarda ~30 días). Otro error (red, sesión): se puede reintentar.
+      if(err && err.message==='404'){ w.innerHTML='<div style="font-size:12px;color:#8696a0;padding:4px 0">📎 Archivo no disponible: WhatsApp solo lo guarda 30 días</div>'; return; }
+      w.innerHTML='<div style="font-size:12px;color:#8696a0;padding:4px 0;cursor:pointer;text-decoration:underline">📎 No se pudo cargar el archivo. Toca para reintentar</div>';
+      w.onclick=function(){ w.onclick=null; w.removeAttribute('data-cargado'); cargarMediaVisibles(); };
+    });
   });
 }
 

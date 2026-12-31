@@ -1318,6 +1318,8 @@ async function abrirChat(id, nombre) {
           const etq = {image:'📷 Foto',video:'🎥 Video',audio:'🎙️ Audio',document:'📄 Documento',sticker:'🌟 Sticker'};
           const cap = (m.mensaje && m.mensaje !== etq[m.media_tipo] && m.mensaje !== '[media]') ? '<div style="margin-top:4px">'+esc(m.mensaje)+'</div>' : '';
           cont = '<div class="media-wrap" data-mid="'+m.id+'" data-mtipo="'+m.media_tipo+'"><div style="font-size:12px;color:#8696a0">⏳ cargando '+(etq[m.media_tipo]||'archivo')+'…</div></div>'+cap;
+        } else if (m.mensaje === '[media]') {
+          cont = '<div style="font-size:12px;color:#8696a0;font-style:italic">📎 Mensaje que WhatsApp no comparte con el CRM (foto de una sola vez, encuesta u otro). Revísalo en el celular.</div>';
         } else { cont = esc(m.mensaje || ''); }
         return `<div class="msg ${m.direccion === 'saliente' ? 'saliente' : 'entrante'}">
           ${cont}
@@ -1355,7 +1357,7 @@ function cargarMediaVisibles(){
     var id=w.getAttribute('data-mid'), tipo=w.getAttribute('data-mtipo');
     w.setAttribute('data-cargado','1');
     fetch('/api/media/'+id,{headers:{Authorization:'Bearer '+TOKEN}})
-    .then(function(r){ if(!r.ok) throw new Error('no'); return r.blob(); })
+    .then(function(r){ if(!r.ok) throw new Error(String(r.status)); return r.blob(); })
     .then(function(b){
       var u=URL.createObjectURL(b);
       if(tipo==='image'||tipo==='sticker') w.innerHTML='<img src="'+u+'" style="max-width:240px;max-height:300px;border-radius:8px;display:block;cursor:zoom-in" onclick="abrirLightbox(this.src)">';
@@ -1363,7 +1365,12 @@ function cargarMediaVisibles(){
       else if(tipo==='audio') w.innerHTML='<audio src="'+u+'" controls style="max-width:220px"></audio>';
       else w.innerHTML='<a href="'+u+'" download style="color:#53bdeb;text-decoration:none">📄 Descargar documento</a>';
     })
-    .catch(function(){ w.innerHTML='<div style="font-size:12px;color:#8696a0">📎 Archivo no disponible</div>'; });
+    .catch(function(err){
+      // 404 = Meta ya borró el archivo (lo guarda ~30 días). Otro error (red, sesión): se puede reintentar.
+      if(err && err.message==='404'){ w.innerHTML='<div style="font-size:12px;color:#8696a0">📎 Archivo no disponible: WhatsApp solo lo guarda 30 días</div>'; return; }
+      w.innerHTML='<div style="font-size:12px;color:#8696a0;cursor:pointer;text-decoration:underline">📎 No se pudo cargar el archivo. Toca para reintentar</div>';
+      w.onclick=function(){ w.onclick=null; w.removeAttribute('data-cargado'); cargarMediaVisibles(); };
+    });
   });
 }
 

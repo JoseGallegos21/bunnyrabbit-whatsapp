@@ -1,5 +1,12 @@
 # Changelog — BunnyRabbit
 
+## v1.29.2 — Ya no salen mensajes «[media]» que parecían fotos rotas (30 dic 2026)
+
+- **Causa:** cuando WhatsApp avisa de un mensaje pero no manda su contenido (foto «ver una vez», encuesta, reacción, ubicación, contacto, mensaje editado o eliminado, archivos pendientes del historial), se guardaba el texto `[media]` sin archivo. En el chat parecía una imagen que no cargaba, en la web y en el APK por igual. Las fotos normales sí se bajan bien (se comprobó con las de hoy).
+- **Ahora se guardan legibles:** «Reaccionó ❤️ a un mensaje», «📍 Ubicación: … (liga a Maps)», «👤 Contacto compartido: …», «✏️ (editado) …», «🚫 Eliminó un mensaje», «🖼️ Álbum de fotos». Lo que WhatsApp no comparte queda como «📎 Mensaje que WhatsApp no comparte con el CRM (foto de una sola vez, encuesta u otro). Revísalo en el celular.» El log registra una vez por arranque cada tipo que no se sabe leer (`[MENSAJE] tipo sin contenido legible`), para poder agregarlo.
+- **Mensajes viejos** guardados como `[media]` se muestran con ese mismo aviso (recepción y supervisor); en la lista de chats salen como «📎 Archivo».
+- **Archivo que ya no carga:** si Meta ya lo borró (lo guarda unos 30 días) dice «Archivo no disponible: WhatsApp solo lo guarda 30 días»; si fue un error de red o de sesión dice «No se pudo cargar el archivo. Toca para reintentar».
+
 ## v1.29.1 — El aviso «Descargar app» baja el APK en Android (30 dic 2026)
 
 - En teléfonos Android el aviso de la app ahora dice **«Descargar app»** y baja `/descargas/BunnyRabbit.apk` (antes instalaba la versión web y solo salía cuando Chrome lo ofrecía). Al tocarlo explica el siguiente paso (abrir el archivo e Instalar) con liga a `/descargar/`. Chrome ya no muestra su propio aviso de instalar la versión web.
